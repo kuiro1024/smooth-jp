@@ -3,6 +3,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fmt;
 
+/// Whether to look for releases at all. This is a changed copy, and a release of the original would take its place.
+pub const LOOKS: bool = false;
 /// Where releases come from.
 pub const REPO: &str = "fursonek/smooth";
 /// The file of a release that is the program.

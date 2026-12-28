@@ -88,6 +88,15 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
         "bar" => return Some(vec![]),
+        "split" | "split-idle" => {
+            st.cfg.bar.edge = smooth_core::config::Edge::Both;
+            st.cfg.bar.order.retain(|i| !matches!(i, Island::Wallpaper | Island::Github));
+            st.code = None;
+            if name == "split-idle" {
+                st.track = None;
+            }
+            return Some(vec![]);
+        }
         "home" => What::Home,
         "month" => {
             st.month = true;
@@ -157,6 +166,10 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         }
         "carried" => What::Carried(61),
         "quick" => What::Quick(Quick::Main),
+        "quick-pieces" => {
+            st.cfg.bar.edge = smooth_core::config::Edge::Both;
+            What::Quick(Quick::Main)
+        }
         "tray-quick" | "tray-pins" | "tray-bar" => {
             for (id, label) in [
                 ("Microsoft.Windows.Explorer", "Explorer"),
@@ -208,6 +221,8 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "menu-start" => What::Menu(Menu::StartApp("Notes".into())),
         "menu-language" => What::Menu(Menu::Language),
         "menu-uninstall" => What::Menu(Menu::Uninstall("Notes".into())),
+        "menu-bin" => What::Menu(Menu::Bin),
+        "menu-empty-bin" => What::Menu(Menu::EmptyBin),
         "tip" => What::Tip("Visual Studio Code".into()),
         "welcome0" => What::Welcome(0),
         "welcome1" => What::Welcome(1),
@@ -220,8 +235,15 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                     st.track = None;
                 }
                 let soon = Instant::now() + Duration::from_secs(60);
+                let on_its_own = matches!(mode, "toast" | "buttons");
                 match mode {
                     "toast" => st.toast = st.notes.first().map(|n| Toast { note: n.clone(), until: soon, to: To::Sender }),
+                    "buttons" => {
+                        use smooth_core::toast::{Button, Does};
+                        let b = |l: &str, does| Button { label: l.into(), does };
+                        st.notes[0].buttons = vec![b("Reply", Does::Reply), b("Accept", Does::Press(0)), b("", Does::Dismiss)];
+                        st.toast = st.notes.first().map(|n| Toast { note: n.clone(), until: soon, to: To::Sender })
+                    }
                     "agent" => st.agents = Some(vec![agent("Dark theme for the settings", Phase::Question)]),
                     "agents" => st.agents = Some(vec![agent("Dark theme for the settings", Phase::Working), agent("Release notes", Phase::Working)]),
                     "code" => {}
@@ -236,7 +258,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
                 if mode == "next" {
                     st.events[0].start = st.now + 720;
                 }
-                What::Island(Island::Pill)
+                if on_its_own {
+                    What::Toast
+                } else {
+                    What::Island(Island::Pill)
+                }
             }
             _ => return None,
         },
@@ -453,6 +479,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
     let sh = &gfx.shared;
     let mut ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
     let (w, h) = match list.first() {
+        None if st.cfg.bar.split() => (ctx.w, ctx.h),
         None => (1920.0, 130.0),
         Some(x) => {
             let s = views::size(st, sh, ctx, x);
@@ -471,13 +498,18 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
                 for (i, r) in all {
                     let r = r.offset(0.0, h - ctx.h);
                     let what = What::Island(i);
-                    glass(p, st, r, views::radius(&what, r.h));
+                    // What is along the top stands on the wallpaper.
+                    if !st.cfg.bar.split() || i == Island::Apps {
+                        glass(p, st, r, views::radius(&what, r.h));
+                    }
                     view(p, st, ctx, &what, r);
                 }
             }
             Some(x) => {
                 let r = rect(40.0, 40.0, w - 80.0, h - 80.0);
-                glass(p, st, r, views::radius(x, r.h));
+                if !(st.cfg.bar.split() && *x == What::Quick(Quick::Main)) {
+                    glass(p, st, r, views::radius(x, r.h));
+                }
                 view(p, st, ctx, x, r);
             }
         }
@@ -534,6 +566,7 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
     (notes.target, notes.remove) = (r"C:\Program Files\Notes\notes.exe".into(), Remove::Entry(Entry { name: "Notes".into(), ..Default::default() }));
     let ids: Vec<String> = st.apps.iter().map(|a| a.id.clone()).collect();
     st.taskbar_pins = ids[..5].to_vec();
+    st.bin = 12;
     st.tasks = ids
         .iter()
         .enumerate()
@@ -630,11 +663,14 @@ fn demo(dark: bool, wall: Option<&str>, accent: Option<Color>) -> State {
         at: utc - ago,
         face: None,
         link: None,
+        buttons: vec![],
+        stays: false,
     };
     st.notes = vec![
         note(1, "Mail", "MSEdge", "Olek Kowal", "Are we still on for tomorrow? I can bring the prints.", 240),
         note(2, "Calendar", "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App", "Design review", "Starts in 15 minutes in the small room", 3000),
     ];
+    st.notes[1].buttons = vec![smooth_core::toast::Button { label: "Join".into(), does: smooth_core::toast::Does::Link("https://example.com".into()) }];
     st.code = Some(Code { digits: "482913".into(), from: "Messages".into(), copied: false, until: Instant::now() + Duration::from_secs(60) });
     for (t, k) in [
         (500, StashKind::Text("https://www.rust-lang.org/learn".into())),

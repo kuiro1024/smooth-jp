@@ -367,7 +367,9 @@ impl<'a> Painter<'a> {
             let utf: Vec<u16> = s.encode_utf16().collect();
             let Ok(l) = sh.dwrite.CreateTextLayout(&utf, &f, a.w, a.h) else { return };
             let _ = l.SetTypography(&sh.tabular, DWRITE_TEXT_RANGE { startPosition: 0, length: utf.len() as u32 });
-            self.dc.DrawTextLayout(v2(a.x, a.y), &l, &b, D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT | D2D1_DRAW_TEXT_OPTIONS_CLIP);
+            // U+FE0E asks for the plain form of a picture, but the font with the coloured ones is used all the same.
+            let color = if s.ends_with('\u{fe0e}') { D2D1_DRAW_TEXT_OPTIONS_NONE } else { D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT };
+            self.dc.DrawTextLayout(v2(a.x, a.y), &l, &b, color | D2D1_DRAW_TEXT_OPTIONS_CLIP);
         }
     }
     pub fn measure(&self, s: &str, size: f32, weight: u16) -> f32 {
@@ -457,6 +459,14 @@ impl<'a> Painter<'a> {
         let s = self.seen;
         let (x, y) = (s.x.max(a.x), s.y.max(a.y));
         self.seen = rect(x, y, (s.right().min(a.right()) - x).max(0.0), (s.bottom().min(a.bottom()) - y).max(0.0));
+    }
+    /// Leave nothing of what has been drawn there. `a` has to lie on whole pixels.
+    pub fn erase(&self, a: Rect) {
+        unsafe {
+            self.dc.PushAxisAlignedClip(&r(a), D2D1_ANTIALIAS_MODE_ALIASED);
+            self.dc.Clear(None);
+            self.dc.PopAxisAlignedClip();
+        }
     }
     pub fn unclip(&mut self) {
         if let Some(s) = self.clips.pop() {

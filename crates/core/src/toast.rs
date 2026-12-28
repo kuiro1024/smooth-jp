@@ -79,6 +79,62 @@ fn is_link(s: &str) -> bool {
     named && !["file", "shell"].iter().any(|n| scheme.eq_ignore_ascii_case(n))
 }
 
+/// A button below the words.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Button {
+    /// Empty when Windows has a word of its own for it.
+    pub label: String,
+    pub does: Does,
+}
+#[derive(Clone, Debug, PartialEq)]
+pub enum Does {
+    /// Leads to an address anybody can open.
+    Link(String),
+    Dismiss,
+    /// Only Windows can tell the program. Counted among the buttons that stand on their own.
+    Press(usize),
+    /// Belongs to a field that has to be filled in first.
+    Reply,
+}
+/// The buttons it has, without those that Windows keeps in a menu.
+pub fn buttons(xml: &str) -> Vec<Button> {
+    let mut out = vec![];
+    let mut n = 0;
+    let mut rest = xml.find("<actions").map_or("", |i| &xml[i + 8..]);
+    while let Some(i) = rest.find("<action") {
+        rest = &rest[i + 7..];
+        let Some(end) = end_of_tag(rest) else { break };
+        let tag = &rest[..end];
+        rest = &rest[end..];
+        let is = |name, v: &str| attr(tag, name).is_some_and(|a| a.eq_ignore_ascii_case(v));
+        if !tag.starts_with(char::is_whitespace) || is("placement", "contextMenu") {
+            continue;
+        }
+        let does = if attr(tag, "hint-inputId").is_some_and(|i| !i.is_empty()) {
+            Does::Reply
+        } else {
+            n += 1;
+            let to = attr(tag, "arguments").unwrap_or_default();
+            if is("activationType", "protocol") && is_link(&to) {
+                Does::Link(to)
+            } else if is("activationType", "system") && to.eq_ignore_ascii_case("dismiss") {
+                Does::Dismiss
+            } else {
+                Does::Press(n - 1)
+            }
+        };
+        out.push(Button { label: attr(tag, "content").unwrap_or_default().trim().to_string(), does });
+    }
+    out
+}
+/// Whether it stays until somebody does something about it: a call, an alarm, a reminder.
+pub fn stays(xml: &str) -> bool {
+    let Some(rest) = xml.find("<toast").map(|i| &xml[i + 6..]) else { return false };
+    let Some(end) = end_of_tag(rest) else { return false };
+    let kind = attr(&rest[..end], "scenario").unwrap_or_default();
+    ["incomingCall", "alarm", "reminder"].iter().any(|k| kind.eq_ignore_ascii_case(k))
+}
+
 fn attr(tag: &str, name: &str) -> Option<String> {
     let mut at = 0;
     loop {
@@ -191,6 +247,22 @@ mod tests {
             r#"<toast activationType="protocol" launch="1a:b"/>"#,
         ] {
             assert_eq!(link(x), None, "{x}");
+        }
+    }
+    #[test]
+    fn finds_the_buttons() {
+        let xml = r#"<toast scenario="incomingCall" launch="a>b"><visual><text>x</text></visual><actions><input id="t" type="text"/>
+            <action content="Less" placement="contextMenu" activationType="protocol" arguments="a-b:c"/>
+            <action content="Send" arguments="r" hint-inputId="t"/><action content="A &amp; B" arguments="x>y"/>
+            <action activationType="protocol" content="Look" arguments="nvidiaapp://route?a=1&amp;b"/>
+            <action activationType="protocol" content="File" arguments="C:\a.exe"/>
+            <action activationType="system" arguments="dismiss" content=""/><action activationType="system" arguments="snooze" content=""/></actions></toast>"#;
+        let b = |l: &str, does| Button { label: l.into(), does };
+        // One that would start a program is left to Windows, like all that only it can press.
+        assert_eq!(buttons(xml), [b("Send", Does::Reply), b("A & B", Does::Press(0)), b("Look", Does::Link("nvidiaapp://route?a=1&b".into())), b("File", Does::Press(2)), b("", Does::Dismiss), b("", Does::Press(4))]);
+        assert!(stays(xml) && !stays("<toast scenario='urgent'>") && !stays("<toast") && !stays(""));
+        for x in ["", "<actions", "<actions/>", "<actions><action", "<actions><action content=\"a", "<action content='a'/>", "<actions></actions>"] {
+            assert_eq!(buttons(x), [], "{x}");
         }
     }
     #[test]

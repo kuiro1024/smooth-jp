@@ -55,6 +55,7 @@ pub fn title(st: &State, w: &What) -> String {
         What::Clips => tr("Clipboard").into(),
         What::Shot => tr("Screenshot").into(),
         What::Update => tr("New version").into(),
+        What::Toast => tr("Notifications").into(),
         What::Quick(_) => tr("Quick settings").into(),
         What::Weather => tr("Weather").into(),
         What::Windows(id) => st.app_name(id),
@@ -76,7 +77,8 @@ pub fn topics(w: &What) -> u32 {
         What::Island(I::Pill) => PILL | MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | SOUND | LISTS,
         What::Island(I::Status) => CLOCK | NET | SOUND | POWER | WEATHER | PRIVACY,
         What::Island(I::Tray) => TRAY | ICONS,
-        What::Island(I::ShowDesktop) => 0,
+        What::Island(I::ShowDesktop | I::Launcher | I::Band) => 0,
+        What::Island(I::Weather) => WEATHER,
         What::Island(I::Apps) | What::Widget(I::Apps) => APPS | ICONS,
         What::Island(I::Memory | I::Cpu | I::Disk | I::Network) => STATS,
         What::Widget(I::Memory | I::Cpu | I::Disk | I::Network) => STATS | ICONS,
@@ -91,6 +93,7 @@ pub fn topics(w: &What) -> u32 {
         What::Clips => LISTS | ICONS | EDIT | VIEW | CLOCK,
         What::Shot => PILL | LISTS | ICONS | VIEW,
         What::Update => UPDATE | VIEW,
+        What::Toast => NOTES | ICONS,
         What::Switcher => VIEW | ICONS | EDIT,
         What::Quick(_) => SOUND | NET | POWER | TRAY | ICONS | VIEW | EDIT | TIMER,
         What::Weather => WEATHER,
@@ -137,16 +140,16 @@ pub fn key(st: &State, w: &What) -> Key {
             match st.pill() {
                 Pill::Media => format!("m{}", st.track.as_ref().map_or("", |t| t.title.as_str())),
                 Pill::Shot => format!("s{}", st.shot.map_or(0, |s| s.id)),
-                Pill::Toast => st.toast.as_ref().map_or(String::new(), |t| format!("t{}{}", t.note.id, t.note.title)),
                 p => format!("{p:?}"),
             },
             String::new(),
         ),
         What::Island(i) => (format!("{i:?}"), String::new()),
+        What::Toast => (st.toast.as_ref().map_or(String::new(), |t| format!("t{}{}", t.note.id, t.note.title)), String::new()),
         What::Home => ("home".into(), format!("{:?}", st.tab)),
         What::Clips => ("clips".into(), format!("{:?}", st.sort)),
         // The results are chrome, not a list, and the panel changes size: a page change.
-        What::Start => (format!("start{}", st.draft(Field::Search).is_empty()), String::new()),
+        What::Start => (format!("start{}", st.draft(Field::Search).is_empty()), format!("{:?}", st.sort_of_app)),
         What::Update => (format!("update{:?}", std::mem::discriminant(&st.update.stage)), String::new()),
         What::Settings(p) => ("settings".into(), format!("{p:?}")),
         w => (format!("{w:?}"), String::new()),
@@ -164,6 +167,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Clips => clips::size(ctx),
         What::Shot => clips::shot_size(st),
         What::Update => update::size(st, sh, ctx),
+        What::Toast => bar::toast_size(st, sh),
         What::Switcher => switcher::size(st, ctx),
         What::Quick(q) => quick::size(st, ctx, *q),
         What::Widget(_) | What::Weather | What::Windows(_) => widgets::size(st, ctx, w),
@@ -187,11 +191,14 @@ fn swatch(t: &str) -> Option<smooth_core::color::Color> {
 /// Corner radius of the glass.
 pub fn radius(w: &What, h: f32) -> f32 {
     match w {
+        // The dock. The bar along the top has its corners off the screen.
+        What::Island(smooth_core::config::Island::Apps) if h > bar::PILL_H => 22.0,
+        What::Island(smooth_core::config::Island::Band) => 1.0,
         What::Island(_) => (h / 2.0).min(24.0),
         What::Menu(_) => 18.0,
         What::Carried(_) => 15.0,
         What::Tip(_) => 11.0,
-        What::Widget(_) | What::Weather | What::Windows(_) => 24.0,
+        What::Widget(_) | What::Weather | What::Windows(_) | What::Toast => 24.0,
         _ => 28.0,
     }
 }
@@ -205,6 +212,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Clips => clips::draw(ui),
         What::Shot => clips::shot(ui),
         What::Update => update::draw(ui),
+        What::Toast => bar::toast(ui),
         What::Switcher => switcher::draw(ui),
         What::Quick(q) => quick::draw(ui, *q),
         What::Widget(_) | What::Weather | What::Windows(_) | What::Carried(_) => widgets::draw(ui, w),

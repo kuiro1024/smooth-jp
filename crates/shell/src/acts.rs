@@ -10,6 +10,7 @@ use smooth_core::i18n::tr;
 use smooth_core::removal::Remove;
 use smooth_core::stash::StashKind;
 use smooth_core::store::{OwnEvent, Todo};
+use smooth_core::toast::Does;
 use smooth_core::{quickadd, Rect};
 use smooth_platform::{apps, audio, clipboard, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
 use std::time::{Duration, Instant};
@@ -56,7 +57,7 @@ impl App {
                 if self.is_open(&w, at.monitor) && !self.soft {
                     self.close(true)
                 } else {
-                    let from = (self.st.cfg.bar.floating_panels && panel_owner(&w).is_some() || matches!(w, What::Widget(smooth_core::config::Island::Apps))).then_some(at.from);
+                    let from = (self.st.cfg.bar.floats() && panel_owner(&w).is_some() || matches!(w, What::Widget(smooth_core::config::Island::Apps))).then_some(at.from);
                     self.open(w, Some(at.monitor), from)
                 }
             }
@@ -98,6 +99,22 @@ impl App {
                 }
             }
             Act::HideApp(id) => self.set(|c| c.bar.hidden_apps.push(id)),
+            Act::ForgetApp(id) => {
+                self.st.used.retain(|u| *u != id);
+                self.unsaved.used = true;
+                self.later(Tick::Save, 400);
+                self.windows();
+            }
+            Act::Bin => {
+                self.expect();
+                self.close(false);
+                util::thread("bin", || {
+                    smooth_platform::bin::open();
+                });
+            }
+            Act::EmptyBin => util::thread("bin", || {
+                smooth_platform::bin::empty();
+            }),
             Act::ChooseIcon(id) => {
                 self.close(false);
                 jobs::choose_icon(&self.link, id);
@@ -167,6 +184,10 @@ impl App {
                 self.dirty |= topic::TIMER;
             }
 
+            Act::Apps(s) => {
+                self.st.sort_of_app = s;
+                self.dirty |= topic::VIEW;
+            }
             Act::Tab(t) => {
                 self.set_field(None);
                 self.st.tab = t;
@@ -221,6 +242,25 @@ impl App {
                 }
             }
             Act::NoteDismiss(id) => self.dismiss(id),
+            Act::NotePress(id, i) => {
+                let Some(n) = self.st.notes.iter().find(|n| n.id == id).or(self.st.toast.as_ref().map(|t| &t.note).filter(|n| n.id == id)).cloned() else { return };
+                match n.buttons.get(i).map(|b| b.does.clone()) {
+                    Some(Does::Link(l)) => {
+                        self.dismiss(id);
+                        self.act(Act::Url(l), at);
+                    }
+                    Some(Does::Dismiss) => self.dismiss(id),
+                    Some(_) => {
+                        // Windows takes it off the list itself. Were it done here, the button would go with it.
+                        if self.st.toast.as_ref().is_some_and(|t| t.note.id == id) {
+                            self.st.toast = None;
+                            self.dirty |= topic::NOTES;
+                        }
+                        jobs::press(&self.link, n, i);
+                    }
+                    None => {}
+                }
+            }
             Act::NotesClear => {
                 self.to.notes(notify::Cmd::Clear);
                 self.st.notes.clear();
@@ -457,7 +497,7 @@ impl App {
         }
     }
     /// A click on something an app said: bring it forward. Unlike a click on its icon, this never puts it away.
-    fn show(&mut self, id: &str) {
+    pub fn show(&mut self, id: &str) {
         // On whatever screen it is.
         let all: Vec<isize> = self.st.wins.iter().filter(|w| self.st.owner.get(&w.hwnd).is_some_and(|o| o == id)).map(|w| w.hwnd).collect();
         let Some(w) = smooth_core::tasks::to_show(&all, self.st.active) else {

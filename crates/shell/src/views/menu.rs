@@ -55,6 +55,9 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             v.push(None);
             v.push(if t.is_some_and(|t| t.pinned) { i(g::UNPIN, tr("Unpin from the bar"), Act::Unpin(id.clone())) } else { i(g::PIN, tr("Pin to the bar"), Act::Pin(id.clone())) });
             v.push(if st.cfg.bar.icons.contains_key(id) { i(g::RESTART, tr("Original icon"), Act::ResetIcon(id.clone())) } else { i(g::PICTURE, tr("Change icon…"), Act::ChooseIcon(id.clone())) });
+            if !open && t.is_some_and(|t| !t.pinned) {
+                v.push(i(g::CLOSE, tr("Remove from recent apps"), Act::ForgetApp(id.clone())));
+            }
             v.push(i(g::HIDE, tr("Hide from the bar"), Act::HideApp(id.clone())));
             if open {
                 v.push(None);
@@ -82,6 +85,18 @@ fn items(st: &State, monitor: isize, m: &Menu) -> Vec<Option<Item>> {
             // The question comes first, right under the pointer, so a second click hits nothing.
             let first = Item { glyph: QUESTION, label: question(st, id), act: Act::None, bad: false };
             vec![Some(first), None, bad(g::DELETE, tr("Uninstall"), Act::Uninstall(id.clone())), i(g::CLOSE, tr("Cancel"), Act::None)]
+        }
+        Menu::Bin => {
+            let mut v = vec![i(g::WINDOW, tr("Open"), Act::Bin)];
+            if st.bin > 0 {
+                v.push(bad(g::DELETE, tr("Empty Recycle Bin…"), Act::Open(What::Menu(Menu::EmptyBin))));
+            }
+            v.extend([None, i(g::HIDE, tr("Hide from the bar"), Act::Set(std::rc::Rc::new(|c| c.bar.bin = false)))]);
+            v
+        }
+        Menu::EmptyBin => {
+            let first = Item { glyph: QUESTION, label: tr("Delete everything in it for good?").into(), act: Act::None, bad: false };
+            vec![Some(first), None, bad(g::DELETE, tr("Empty Recycle Bin"), Act::EmptyBin), i(g::CLOSE, tr("Cancel"), Act::None)]
         }
         Menu::File(path) => {
             vec![i(g::WINDOW, tr("Open"), Act::Url(path.clone())), i(g::FOLDER, tr("Show in folder"), Act::Reveal(path.clone())), i(g::COPY, tr("Copy the path"), Act::Copy(path.clone()))]

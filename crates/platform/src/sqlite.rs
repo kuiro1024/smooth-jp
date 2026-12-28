@@ -6,6 +6,7 @@ use std::ptr::{null, null_mut};
 #[link(name = "winsqlite3", kind = "raw-dylib")]
 extern "system" {
     fn sqlite3_open_v2(path: *const c_char, db: *mut *mut c_void, flags: c_int, vfs: *const c_char) -> c_int;
+    fn sqlite3_busy_timeout(db: *mut c_void, ms: c_int) -> c_int;
     fn sqlite3_close(db: *mut c_void) -> c_int;
     fn sqlite3_prepare_v2(db: *mut c_void, sql: *const c_char, len: c_int, st: *mut *mut c_void, tail: *mut *const c_char) -> c_int;
     fn sqlite3_bind_int64(st: *mut c_void, i: c_int, v: i64) -> c_int;
@@ -16,6 +17,8 @@ extern "system" {
     fn sqlite3_finalize(st: *mut c_void) -> c_int;
 }
 const READONLY: c_int = 1;
+/// How long to wait for a program that is writing, in milliseconds.
+const PATIENCE: c_int = 250;
 const ROW: c_int = 100;
 const DONE: c_int = 101;
 
@@ -28,6 +31,9 @@ impl Db {
         // It has to be closed even when opening it failed.
         let mut db = Db(null_mut());
         let ok = unsafe { sqlite3_open_v2(path.as_ptr(), &mut db.0, READONLY, null()) } == 0;
+        if ok {
+            unsafe { sqlite3_busy_timeout(db.0, PATIENCE) };
+        }
         ok.then_some(db)
     }
     /// Every value as text, nothing as an empty one. `arg` stands for `?1`. `None` when the

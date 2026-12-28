@@ -359,6 +359,9 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                 let v = STATE.with_borrow_mut(|(m, post)| {
                     let held = |v: VIRTUAL_KEY| GetAsyncKeyState(v.0 as i32) < 0;
                     let v = VIRTUAL_KEY(k.vkCode as u16);
+                    if down && matches!(v, VK_LEFT | VK_RIGHT | VK_UP | VK_DOWN) && (held(VK_LWIN) || held(VK_RWIN)) {
+                        crate::corners::rejoin();
+                    }
                     if v == VK_SNAPSHOT || down && v == VK_S && held(VK_SHIFT) && (held(VK_LWIN) || held(VK_RWIN)) {
                         SNIP.store(GetTickCount64(), Relaxed);
                     }

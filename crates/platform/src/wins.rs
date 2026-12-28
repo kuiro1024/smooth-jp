@@ -127,6 +127,21 @@ fn owner_of(h: HWND) -> Owner {
     }
 }
 
+/// The windows of programs that can be seen, front to back, without asking anything about them.
+pub fn standing() -> Vec<isize> {
+    unsafe extern "system" fn add(h: HWND, l: LPARAM) -> BOOL {
+        if on_taskbar(h) && !unsafe { IsIconic(h) }.as_bool() {
+            unsafe { (*(l.0 as *mut Vec<isize>)).push(id(h)) };
+        }
+        true.into()
+    }
+    let mut all = vec![];
+    unsafe {
+        let _ = EnumWindows(Some(add), LPARAM(&mut all as *mut _ as isize));
+    }
+    all
+}
+
 impl Lister {
     /// Front to back.
     pub fn list(&self) -> Vec<Win> {
@@ -523,6 +538,34 @@ pub fn hide_bubble(h: isize) {
     }
 }
 
+/// The window Windows shows its notifications in. It is always the same one, and comes in from the right edge.
+fn is_banner(h: HWND) -> bool {
+    unsafe {
+        let mut r = RECT::default();
+        let mut m = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if class(h) != "Windows.UI.Core.CoreWindow" || GetWindowRect(h, &mut r).is_err() || !GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut m).as_bool() || !banner_place(r, m.rcMonitor) {
+            return false;
+        }
+        let mut pid = 0;
+        GetWindowThreadProcessId(h, Some(&mut pid));
+        process_path(pid).is_some_and(|p| p.to_lowercase().ends_with("\\shellexperiencehost.exe"))
+    }
+}
+/// It may still have no height when it is about to appear.
+fn banner_place(r: RECT, screen: RECT) -> bool {
+    let w = r.right - r.left;
+    r.right == screen.right && w > 100 && w * 2 < screen.right - screen.left
+}
+/// Hide it. Windows shows it again by itself for the next notification, whether we are there or not.
+pub fn hide_banner(h: isize) {
+    let h = hwnd(h);
+    unsafe {
+        if !crate::banner::wanted() && IsWindowVisible(h).as_bool() && is_banner(h) {
+            let _ = ShowWindowAsync(h, SW_HIDE);
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Change {
     /// Something appeared, disappeared, moved between desktops, was dropped somewhere or minimised.
@@ -535,6 +578,10 @@ pub enum Change {
     Taskbar,
     /// A window like the one Windows shows the volume in; which one.
     Bubble(isize),
+    /// The window Windows shows its notifications in has appeared.
+    Banner(isize),
+    /// While a window is dragged, Windows shows places to drop it along the top of this screen; `None` when they are gone.
+    Places(Option<isize>),
 }
 
 /// Report `Change::Moved` as well.
@@ -549,11 +596,51 @@ thread_local! {
     static SHOWN: Cell<Option<Instant>> = const { Cell::new(None) };
 }
 
+/// Is there a bar of ours along the top? Then the places to drop a window belong above it.
+pub static ON_TOP: AtomicBool = AtomicBool::new(false);
+/// How often to look for them while a window is dragged. Windows moves them to another screen without a word.
+const LOOK: u32 = 30;
+thread_local! {
+    /// The timer, and the screen they are on.
+    static DRAG: Cell<(usize, Option<isize>)> = const { Cell::new((0, None)) };
+}
+/// Windows lets its places to drop a window peek out from the top of the work area, cut off there. With a bar above
+/// that they look buried, so they go to the edge of the screen. They work the same there.
+fn lift_places() -> Option<isize> {
+    unsafe {
+        let mut last = None;
+        while let Ok(h) = FindWindowExW(None, last, w!("XamlExplorerHostIslandWindow"), None) {
+            last = Some(h);
+            let mut r = RECT::default();
+            let mut m = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+            let on = MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST);
+            if !IsWindowVisible(h).as_bool() || GetWindowRect(h, &mut r).is_err() || !GetMonitorInfoW(on, &mut m).as_bool() || !are_places(r, m.rcMonitor, m.rcWork) {
+                continue;
+            }
+            if r.top != m.rcMonitor.top {
+                let _ = SetWindowPos(h, None, r.left, m.rcMonitor.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
+            }
+            return Some(on.0 as isize);
+        }
+        None
+    }
+}
+/// They take the whole width, and a part of the height from the top.
+fn are_places(r: RECT, screen: RECT, work: RECT) -> bool {
+    let h = r.bottom - r.top;
+    r.left == screen.left && r.right == screen.right && (r.top == work.top || r.top == screen.top) && h > 0 && h * 2 < screen.bottom - screen.top
+}
+
 /// Watch for what the shell hook does not report. Runs on its own thread; costs nothing while nothing happens.
 pub fn watch(post: Post<Change>) {
     unsafe extern "system" fn hook(_: HWINEVENTHOOK, ev: u32, h: HWND, obj: i32, child: i32, _: u32, _: u32) {
         if obj != OBJID_WINDOW.0 || child != 0 || h.is_invalid() {
             return;
+        }
+        match ev {
+            EVENT_SYSTEM_MOVESIZESTART => return dragging(true),
+            EVENT_SYSTEM_MOVESIZEEND => dragging(false),
+            _ => {}
         }
         let what = match ev {
             EVENT_SYSTEM_FOREGROUND => {
@@ -573,6 +660,7 @@ pub fn watch(post: Post<Change>) {
             EVENT_OBJECT_SHOW => {
                 match class(h).as_str() {
                     "Shell_TrayWnd" | "Shell_SecondaryTrayWnd" => {}
+                    _ if is_banner(h) => return tell(Change::Banner(id(h))),
                     ISLAND if is_bubble(h) => return tell(Change::Bubble(id(h))),
                     _ => return,
                 }
@@ -584,6 +672,7 @@ pub fn watch(post: Post<Change>) {
                 SHOWN.set(Some(now));
                 Change::Taskbar
             }
+            EVENT_OBJECT_UNCLOAKED if is_banner(h) => Change::Banner(id(h)),
             _ => Change::List,
         };
         tell(what);
@@ -594,6 +683,28 @@ pub fn watch(post: Post<Change>) {
                 p(what)
             }
         });
+    }
+    fn dragging(on: bool) {
+        unsafe extern "system" fn look(_: HWND, _: u32, _: usize, _: u32) {
+            let (timer, was) = DRAG.get();
+            let now = lift_places();
+            if timer != 0 && now != was {
+                DRAG.set((timer, now));
+                tell(Change::Places(now));
+            }
+        }
+        let (timer, was) = DRAG.take();
+        unsafe {
+            if timer != 0 {
+                let _ = KillTimer(None, timer);
+            }
+            if on && ON_TOP.load(Relaxed) {
+                DRAG.set((SetTimer(None, 0, LOOK, Some(look)), None));
+            }
+        }
+        if was.is_some() {
+            tell(Change::Places(None));
+        }
     }
     /// Places are reported for everything that moves, the pointer included, so listen to one thread only.
     fn follow(h: HWND) {
@@ -615,7 +726,7 @@ pub fn watch(post: Post<Change>) {
         for (a, b) in [
             (EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED),
             (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND),
-            (EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZEEND),
+            (EVENT_SYSTEM_MOVESIZESTART, EVENT_SYSTEM_MOVESIZEEND),
             (EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND),
             (EVENT_OBJECT_SHOW, EVENT_OBJECT_SHOW),
         ] {
@@ -706,6 +817,23 @@ mod tests {
         assert!(!bubble_size(screen, screen), "Task View");
         assert!(!bubble_size(RECT { left: 2200, top: 300, right: 3500, bottom: 700 }, screen), "Alt+Tab");
         assert!(!bubble_size(RECT::default(), screen));
+    }
+    #[test]
+    fn places_to_drop_a_window_are_known_by_theirs() {
+        let screen = RECT { left: 0, top: 0, right: 3840, bottom: 2160 };
+        let work = RECT { top: 37, ..screen };
+        assert!(are_places(RECT { left: 0, top: 37, right: 3840, bottom: 577 }, screen, work));
+        assert!(are_places(RECT { left: 0, top: 0, right: 3840, bottom: 540 }, screen, work), "moved already");
+        assert!(!are_places(screen, screen, work), "Task View");
+        assert!(!are_places(RECT { left: 900, top: 600, right: 2900, bottom: 1500 }, screen, work), "Alt+Tab");
+    }
+    #[test]
+    fn the_banner_is_known_by_its_place() {
+        let screen = RECT { left: 0, top: 0, right: 2560, bottom: 1440 };
+        assert!(banner_place(RECT { left: 2164, top: 1240, right: 2560, bottom: 1392 }, screen));
+        assert!(banner_place(RECT { left: 2164, top: 1392, right: 2560, bottom: 1392 }, screen), "about to appear");
+        assert!(!banner_place(RECT { left: 1092, top: 1025, right: 1357, bottom: 1400 }, screen), "a jump list");
+        assert!(!banner_place(screen, screen) && !banner_place(RECT { left: 0, top: 0, right: 1, bottom: 1 }, screen));
     }
     #[test]
     fn click_through_and_overlay_styles() {

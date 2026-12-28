@@ -2,7 +2,7 @@
 //! anything that has to move is declared here and carried out by the compositor.
 use crate::state::*;
 use smooth_compose::{Align, Bitmap, Painter, TextStyle};
-use smooth_core::color::{Color, Palette};
+use smooth_core::color::{rgb, Color, Palette};
 use smooth_core::{rect, Rect};
 use std::rc::Rc;
 
@@ -122,6 +122,8 @@ pub struct Spot {
     pub take: Option<u64>,
     /// The sprite that gives way when this is pressed.
     pub pic: Option<String>,
+    /// Swells under the pointer and can be pulled, all by itself.
+    pub soft: bool,
 }
 
 /// A picture that keeps its identity between redraws, so it can glide to its new place.
@@ -170,6 +172,8 @@ pub struct Out {
     pub marquee: Option<(Rect, String, TextStyle)>,
     /// Text fields: where the text starts, how wide it is, its size.
     pub edits: Vec<(Field, Rect, f32)>,
+    /// The pieces of glass the page is on, and how round they are. None: it is on a single one.
+    pub glass: Vec<(Rect, f32)>,
 }
 
 pub struct Ui<'a, 'p> {
@@ -237,12 +241,15 @@ impl<'a, 'p> Ui<'a, 'p> {
             drag: None,
             take: None,
             pic: None,
+            soft: false,
         });
         self.out.spots.last_mut().unwrap()
     }
     pub fn icon_button(&mut self, r: Rect, glyph: char, label: &str, act: Act) -> &mut Spot {
         self.p.icon(glyph, r, 15.0, self.c.dim);
-        self.spot(r, label, r.h / 2.0, act)
+        let s = self.spot(r, label, r.h / 2.0, act);
+        s.soft = true;
+        s
     }
     pub fn button(&mut self, r: Rect, glyph: Option<char>, label: &str, kind: Kind, act: Act) -> &mut Spot {
         let (bg, fg) = match kind {
@@ -263,7 +270,9 @@ impl<'a, 'p> Ui<'a, 'p> {
             }
             None => self.center(label, r.inset(8.0, 0.0), 13.0, 600, fg),
         }
-        self.spot(r, label, q, act)
+        let s = self.spot(r, label, q, act);
+        s.soft = true;
+        s
     }
     /// The whole row is interactive. Padding positions only the switch itself.
     pub fn toggle(&mut self, r: Rect, pad: f32, radius: f32, on: bool, label: &str, act: Act) {
@@ -407,10 +416,15 @@ pub fn draw_sprite(p: &Painter, c: &Palette, d: &Drawn, r: Rect) {
         Drawn::Dot(col) => p.fill(r, r.h / 2.0, *col),
         // Four drops around a point.
         Drawn::Mark => {
-            for (dx, dy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
-                let s = r.h * 0.285;
-                let q = rect(r.cx() + if dx < 0.0 { -s - 1.0 } else { 1.0 }, r.cy() + if dy < 0.0 { -s - 1.0 } else { 1.0 }, s, s);
-                p.fill(q, s * 0.38, if dx * dy > 0.0 { c.accent } else { c.accent.mix(c.text, 0.55) });
+            // The four panes of Windows, in its blues. One light falls on all of them, from the upper left.
+            let s = r.w * 0.86;
+            let a = r.center(s, s);
+            let (gap, side) = (s * 0.05, s * 0.475);
+            let light = |x: f32, y: f32| rgb(0x6fdcff).mix(rgb(0x0078d4), (x + y) / 2.0);
+            for n in 0..4 {
+                let (x, y) = ((n % 2) as f32, (n / 2) as f32);
+                let q = rect(a.x + x * (side + gap), a.y + y * (side + gap), side, side);
+                p.fill_gradient(q, s * 0.035, &[(0.0, light(x * 0.5 + 0.25, y * 0.5)), (1.0, light(x * 0.5 + 0.25, y * 0.5 + 0.5))], false);
             }
         }
     }

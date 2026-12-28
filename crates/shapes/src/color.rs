@@ -146,6 +146,27 @@ pub struct Palette {
 }
 
 impl Palette {
+    /// For what stands on the wallpaper without any glass under it: one colour, with little that is
+    /// see-through. White, or dark where the wallpaper is `bright`.
+    pub fn bare(self, bright: bool) -> Self {
+        let c = if bright { rgb(0x16161a) } else { Color::WHITE };
+        Self {
+            dark: !bright,
+            text: c,
+            dim: c.alpha(0.88),
+            faint: c.alpha(0.6),
+            card: c.alpha(0.12),
+            track: c.alpha(0.3),
+            glow: c.alpha(0.15),
+            line: c.alpha(0.2),
+            accent: c,
+            on_accent: if bright { Color::WHITE } else { rgb(0x16161a) },
+            good: if bright { rgb(0x16a34a) } else { rgb(0x4ade80) },
+            warn: if bright { rgb(0xb45309) } else { rgb(0xfbbf24) },
+            bad: if bright { rgb(0xdc2626) } else { rgb(0xf87171) },
+            ..self
+        }
+    }
     pub fn new(dark: bool, accent: Color, strength: f32) -> Self {
         let (h, _, _) = accent.hsl();
         let strength = strength.clamp(0.3, 0.95);

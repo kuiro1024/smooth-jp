@@ -8,12 +8,20 @@ use smooth_core::color::{Color, Palette};
 use smooth_core::config::{Ai, Count, Detail, DiskShows, Island};
 use smooth_core::date::{countdown, minutes, Date};
 use smooth_core::feeds::Sky;
-use smooth_core::i18n::{plural, span, tr, weekday_short};
+use smooth_core::i18n::{bar_date, plural, span, tr, weekday_short};
 use smooth_core::{rect, Rect};
 
 pub const H: f32 = 40.0;
 pub const PILL_H: f32 = 46.0;
+/// What a notification says, without its buttons.
+const TOAST_H: f32 = 62.0;
 pub const SLOT: f32 = 42.0;
+/// What is on the bar along the top, and the dock below it.
+pub const TOP_H: f32 = 23.0;
+/// Between one thing and the next there.
+const APART: f32 = 22.0;
+pub const DOCK_H: f32 = 70.0;
+pub const DOCK_PAD: f32 = 10.0;
 /// The sprite of the mark, among those of the apps.
 const START: &str = "start:";
 /// The picture of a screenshot in the pill.
@@ -55,23 +63,23 @@ impl<'a, 'p> Flow<'_, 'a, 'p> {
 }
 
 pub fn size(st: &State, sh: &Shared, ctx: Ctx, i: Island) -> (f32, f32) {
-    let h = if i == Island::Pill { pill_height(st) } else { H };
+    let h = match i {
+        Island::Apps if st.cfg.bar.split() => DOCK_H,
+        _ if st.cfg.bar.split() => TOP_H,
+        Island::Pill => PILL_H,
+        _ => H,
+    };
     let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h };
     island(&mut f, st, ctx, i);
     (f.x.ceil(), h)
 }
-pub fn pill_height(st: &State) -> f32 {
-    match st.pill() {
-        Pill::Toast => 62.0,
-        _ => PILL_H,
-    }
-}
 pub fn draw(ui: &mut Ui, i: Island) {
+    ui.c = ui.st.colors(Some(i));
     let (st, ctx, c, h) = (ui.st, ui.ctx, ui.c, ui.p.area().h);
     let sh = ui.p.shared();
     if let Some(whole) = whole(st, i) {
         let a = ui.p.area();
-        let s = ui.spot(a, &whole.0, a.h / 2.0, whole.1);
+        let s = ui.spot(a, &whole.0, super::radius(&What::Island(i), a.h), whole.1);
         s.alt = Act::Open(What::Menu(Menu::Bar));
         s.detail = detail(st, i);
         s.take = st.shot.map(|s| s.id).filter(|_| i == Island::Pill && st.pill() == Pill::Shot);
@@ -81,8 +89,74 @@ pub fn draw(ui: &mut Ui, i: Island) {
             Island::ShowDesktop => Some(s.label.clone()),
             _ => None,
         };
+        if i == Island::Band {
+            s.glow = None;
+        }
     }
     island(&mut Flow { ui: Some(ui), sh, c, x: 0.0, h }, st, ctx, i);
+}
+
+/// Windows lets some buttons do without words.
+pub fn button_label(b: &smooth_core::toast::Button) -> &str {
+    match b.does {
+        _ if !b.label.is_empty() => &b.label,
+        smooth_core::toast::Does::Dismiss => tr("Dismiss"),
+        _ => tr("Later"),
+    }
+}
+
+/// A notification, on a piece of glass of its own.
+fn lay_toast(f: &mut Flow, st: &State, t: &Toast) {
+    let (n, c) = (&t.note, f.c);
+    let buttons = st.toast_buttons(n);
+    f.gap(16.0);
+    let top = |r: Rect| rect(r.x, 0.0, r.w, TOAST_H);
+    f.add(32.0, |ui, r| match smooth_core::color::Color::parse(&n.body) {
+        _ if !n.aumid.is_empty() || n.face.is_some() => ui.sender(n, top(r).center(34.0, 34.0)),
+        Some(picked) => ui.p.fill(top(r).center(30.0, 30.0), 9.0, picked),
+        None if n.app == smooth_core::APP => super::welcome::mark(ui, top(r).center(26.0, 26.0)),
+        None => ui.p.icon(g::BELL, top(r), 20.0, c.dim),
+    });
+    f.gap(13.0);
+    let body = n.body.replace('\n', " · ");
+    let w = f.sh.measure(&n.title, 13.5, 600, None).0.max(f.sh.measure(&body, 12.5, 400, None).0).clamp(150.0, 330.0).ceil() + 2.0;
+    // All as wide as the widest, as long as that fits.
+    let count = buttons.len() as f32;
+    let each = buttons.iter().map(|(_, b)| f.sh.measure(button_label(b), 13.0, 600, None).0 + 30.0).fold(0.0, f32::max);
+    let w = w.max((count * each + (count - 1.0) * 8.0).min(420.0).ceil());
+    f.add(w, |ui, r| {
+        let row = rect(r.x, TOAST_H - 4.0, r.w, 32.0).columns(buttons.len().max(1), 8.0);
+        for (&(i, b), r) in buttons.iter().zip(row) {
+            ui.button(r, None, button_label(b), Kind::Normal, Act::NotePress(n.id, i));
+        }
+        ui.text(if n.title.is_empty() { &n.app } else { &n.title }, rect(r.x, 11.0, r.w, 20.0), 13.5, 600, c.text);
+        ui.text(if body.is_empty() { &n.app } else { &body }, rect(r.x, 31.0, r.w, 18.0), 12.5, 400, c.dim);
+    });
+    f.gap(8.0);
+    f.add(30.0, |ui, r| {
+        ui.icon_button(top(r).center(28.0, 28.0), g::CLOSE, tr("Dismiss"), Act::NoteDismiss(n.id));
+    });
+    f.gap(12.0);
+}
+pub fn toast_size(st: &State, sh: &Shared) -> (f32, f32) {
+    let Some(t) = &st.toast else { return (200.0, TOAST_H) };
+    let mut f = Flow { ui: None, sh, c: st.pal, x: 0.0, h: TOAST_H };
+    lay_toast(&mut f, st, t);
+    (f.x.ceil(), TOAST_H + if st.toast_buttons(&t.note).is_empty() { 0.0 } else { 40.0 })
+}
+pub fn toast(ui: &mut Ui) {
+    let (st, a) = (ui.st, ui.p.area());
+    let Some(t) = &st.toast else { return };
+    let act = match &t.to {
+        To::Sender => Act::NoteOpen(t.note.id),
+        To::Thread(id) => Act::Agent(id.clone()),
+        To::Update => Act::Open(What::Update),
+    };
+    // The light has to have the corners of the glass.
+    ui.spot(a, &format!("{}: {}. {}", t.note.app, t.note.title, t.note.body), super::radius(&What::Toast, a.h), act);
+    let sh = ui.p.shared();
+    let c = ui.c;
+    lay_toast(&mut Flow { ui: Some(ui), sh, c, x: 0.0, h: a.h }, st, t);
 }
 
 /// What an island says, in words.
@@ -102,6 +176,7 @@ fn detail(st: &State, i: Island) -> String {
             what + &all.join(", ")
         }
         Island::ScreenTime => span(st.screen.total(Date::of(st.now))),
+        Island::Weather => st.weather.as_ref().map_or(String::new(), |w| degrees(st, w.temp)),
         _ => String::new(),
     }
 }
@@ -111,17 +186,6 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
     let w = |s: &'static str| Some((tr(s).to_string(), Act::Toggle(What::Widget(i))));
     match i {
         Island::Pill => Some(match st.pill() {
-            Pill::Toast => {
-                let t = st.toast.as_ref()?;
-                (
-                    format!("{}: {}. {}", t.note.app, t.note.title, t.note.body),
-                    match &t.to {
-                        To::Sender => Act::NoteOpen(t.note.id),
-                        To::Thread(id) => Act::Agent(id.clone()),
-                        To::Update => Act::Open(What::Update),
-                    },
-                )
-            }
             Pill::Agents => match st.busy_agents()[..] {
                 [a] => (format!("{}: {}", a.title, doing(a.phase)), Act::Agent(a.id.clone())),
                 _ => ("T3 Code".into(), st.t3().map_or(Act::Toggle(What::Home), |a| Act::App(a.id.clone()))),
@@ -140,6 +204,9 @@ fn whole(st: &State, i: Island) -> Option<(String, Act)> {
         Island::ScreenTime => w("Screen time"),
         Island::Wallpaper => w("Wallpaper"),
         Island::ShowDesktop => Some((super::settings::island_name(i).into(), Act::ShowDesktop)),
+        Island::Launcher => Some((tr("Start").into(), Act::Toggle(What::Start))),
+        Island::Weather => Some((tr("Weather").into(), Act::Toggle(What::Weather))),
+        Island::Band => Some((super::settings::island_name(i).into(), Act::None)),
         Island::Status | Island::Apps | Island::Tray => None,
     }
 }
@@ -184,9 +251,11 @@ pub fn speed(v: f64) -> String {
 
 fn gauge(f: &mut Flow, v: f32, glyph: char) {
     let c = f.c;
-    f.add(24.0, |ui, r| {
-        ui.p.ring(r.cx(), r.cy(), 11.0, 2.4, v, load_color(&c, v), c.track);
-        ui.p.icon(glyph, r, 10.0, c.dim);
+    // Smaller on the bar along the top.
+    let k = if f.h < H { 0.72 } else { 1.0 };
+    f.add((24.0f32 * k).ceil(), |ui, r| {
+        ui.p.ring(r.cx(), r.cy(), 11.0 * k, 2.4 * k, v, load_color(&c, v), c.track);
+        ui.p.icon(glyph, r, 10.0 * k, c.dim);
     });
 }
 
@@ -248,11 +317,11 @@ fn tray(f: &mut Flow, st: &State, ctx: Ctx) {
     let visible = if pins.len() > slots { slots - 1 } else { pins.len() };
     f.gap(5.0);
     for &i in &pins[..visible] {
-        f.add(32.0, |ui, r| super::quick::tray_icon(ui, i, r.center(32.0, 32.0)));
+        f.add(32.0, |ui, r| super::quick::tray_icon(ui, i, r.center(32.0, r.h.min(32.0))));
     }
     if visible < pins.len() {
         f.add(36.0, |ui, r| {
-            let q = r.center(36.0, 32.0);
+            let q = r.center(36.0, r.h.min(32.0));
             ui.center(&format!("+{}", pins.len() - visible), q, 12.0, 600, ui.c.dim);
             ui.spot(q, tr("In the background"), 11.0, Act::Open(What::Quick(Quick::Main)));
         });
@@ -263,27 +332,51 @@ fn tray(f: &mut Flow, st: &State, ctx: Ctx) {
 fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
     let c = f.c;
     let day = Date::of(st.now);
+    let split = st.cfg.bar.split();
     match i {
+        Island::Band => return,
+        Island::Launcher => {
+            f.gap(14.0);
+            // The four panes of Windows.
+            f.add(14.0, |ui, r| {
+                for n in 0..4 {
+                    let (x, y) = ((n % 2) as f32 * 7.5, (n / 2) as f32 * 7.5);
+                    ui.p.fill(rect(r.x + x, r.cy() - 7.0 + y, 6.5, 6.5), 0.8, c.text);
+                }
+            });
+            return f.gap(14.0);
+        }
+        Island::Weather => {
+            let Some(w) = &st.weather else { return };
+            f.gap(10.0);
+            // The plain form of the picture, in the colour of the words.
+            f.text(&format!("{}\u{fe0e}", sky_glyph(w.sky, w.day).trim_end_matches('\u{fe0f}')), 14.0, 400, c.text);
+            f.gap(6.0);
+            f.text(&format!("{} {}", super::widgets::sky_name(w.sky), degrees(st, w.temp)), 13.0, 600, c.text);
+            return f.gap(10.0);
+        }
         Island::Pill => return pill(f, st),
         Island::Apps => return apps(f, st, ctx),
         Island::Tray => return tray(f, st, ctx),
-        Island::ShowDesktop => return f.add(H, |ui, r| ui.p.icon(g::SCREEN, r, 18.0, c.text)),
+        Island::ShowDesktop => return f.add(if split { 30.0 } else { H }, |ui, r| ui.p.icon(g::SCREEN, r, if split { 14.0 } else { 18.0 }, c.text)),
         Island::Status => {
-            f.gap(6.0);
+            f.gap(if split { 0.0 } else { 6.0 });
             let chunk = |f: &mut Flow, label: &str, detail: String, act: Act, draw: &mut dyn FnMut(&mut Flow)| {
                 let from = f.x;
                 // The clickable area goes under what is drawn, so reserve it first.
-                f.gap(9.0);
+                let pad = if split { APART / 2.0 } else { 9.0 };
+                f.gap(pad);
                 draw(f);
-                f.gap(9.0);
-                let r = rect(from, 4.0, f.x - from, f.h - 8.0);
+                f.gap(pad);
+                let edge = if split { 0.0 } else { 4.0 };
+                let r = rect(from, edge, f.x - from, f.h - 2.0 * edge);
                 if let Some(ui) = &mut f.ui {
-                    let s = ui.spot(r, label, 16.0, act);
+                    let s = ui.spot(r, label, r.h / 2.0, act);
                     s.alt = Act::Open(What::Menu(Menu::Bar));
                     s.detail = detail;
                 }
             };
-            if let Some(w) = &st.weather {
+            if let Some(w) = st.weather.as_ref().filter(|_| !split) {
                 chunk(f, tr("Weather"), degrees(st, w.temp), Act::Toggle(What::Weather), &mut |f| {
                     f.text(sky_glyph(w.sky, w.day), 14.0, 400, c.text);
                     f.gap(5.0);
@@ -301,9 +394,15 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                     f.gap(7.0);
                 }
                 f.icon(net_glyph(st), 15.0, if st.net.online { c.text } else { c.dim });
-                f.gap(8.0);
+                f.gap(if split { APART - 3.0 } else { 8.0 });
                 f.icon(volume_glyph(st), 15.0, if st.sound.muted { c.dim } else { c.text });
-                if let Some(b) = &st.battery {
+                if let Some(b) = st.battery.as_ref().filter(|_| split) {
+                    // First how much there is, then the picture.
+                    f.gap(APART - 2.0);
+                    f.sized(&smooth_core::i18n::percent(b.percent), "88%", 12.5, 500, c.text);
+                    f.gap(4.0);
+                    f.icon(battery_glyph(b), 17.0, if b.percent <= 10 && !b.plugged { c.bad } else { c.text });
+                } else if let Some(b) = &st.battery {
                     f.gap(8.0);
                     f.icon(battery_glyph(b), 17.0, if b.percent <= 10 && !b.plugged { c.bad } else { c.text });
                     f.gap(3.0);
@@ -312,16 +411,22 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             });
             let now = smooth_core::i18n::long_date(day) + ", " + &st.clock(minutes(st.now));
             chunk(f, tr("Home"), now, Act::Toggle(What::Home), &mut |f| {
+                if split {
+                    // One line in one weight, with a wider space before the time.
+                    f.text(&bar_date(day), 13.0, 500, c.text);
+                    f.gap(8.0);
+                    return f.text(&st.clock(minutes(st.now)), 13.0, 500, c.text);
+                }
                 f.text(&format!("{} {}", weekday_short(day.weekday()), day.d), 13.0, 400, c.dim);
                 f.gap(7.0);
                 f.sized(&st.clock(minutes(st.now)), &st.clock(20 * 60), 13.5, 600, c.text);
             });
-            f.gap(6.0);
+            f.gap(if split { 3.0 } else { 6.0 });
             return;
         }
         _ => {}
     }
-    f.gap(10.0);
+    f.gap(if split { 9.0 } else { 10.0 });
     match i {
         Island::Memory => {
             let s = &st.stats;
@@ -343,7 +448,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
                 while h.len() < 30 {
                     h.insert(0, 0.0);
                 }
-                ui.p.chart(rect(r.x, 11.0, r.w, r.h - 22.0), &h[h.len() - 30..], 1.6, load_color(&c, v), true);
+                ui.p.chart(r.inset(0.0, if split { 5.0 } else { 11.0 }), &h[h.len() - 30..], 1.6, load_color(&c, v), true);
             });
         }
         Island::Disk => {
@@ -377,14 +482,16 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
             let cfg = &st.cfg.ai;
             if cfg.detail == Detail::Rings && on_bar(st).next().is_some() {
                 // One small thing, quiet until a limit is nearly used up. The rest is a click away.
-                f.x = (f.h - 24.0) / 2.0;
-                f.add(24.0, |ui, r| {
+                let (side, k) = if split { (20.0, 0.72) } else { (24.0, 1.0) };
+                let room = if split { 8.0 } else { (f.h - side).max(6.0) / 2.0 };
+                f.x = room;
+                f.add(side, |ui, r| {
                     for (i, (_, w)) in on_bar(st).take(3).enumerate() {
                         let v = w.used / 100.0;
-                        ui.p.ring(r.cx(), r.cy(), 10.6 - 3.7 * i as f32, 2.3, cfg.shown(v), if v > 0.8 { load_color(&c, v) } else { c.dim }, load_track(&c, v));
+                        ui.p.ring(r.cx(), r.cy(), (10.6 - 3.7 * i as f32) * k, 2.3 * k, cfg.shown(v), if v > 0.8 { load_color(&c, v) } else { c.dim }, load_track(&c, v));
                     }
                 });
-                f.x += (f.h - 24.0) / 2.0;
+                f.x += room;
                 return;
             }
             for (p, w) in on_bar(st) {
@@ -431,7 +538,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         Island::Wallpaper => {
             f.x = 5.0;
             f.add(74.0, |ui, r| {
-                let r = r.inset(0.0, 5.0);
+                let r = r.inset(0.0, if split { 3.0 } else { 5.0 });
                 match &st.wallpaper {
                     Some(b) => ui.p.image(b, r, r.h / 2.0, 1.0),
                     None => ui.p.fill(r, r.h / 2.0, c.track),
@@ -442,7 +549,7 @@ fn island(f: &mut Flow, st: &State, ctx: Ctx, i: Island) {
         }
         _ => {}
     }
-    f.gap(14.0);
+    f.gap(if split { 9.0 } else { 14.0 });
 }
 
 /// Seconds since 1970 in UTC; the state keeps local time.
@@ -456,30 +563,68 @@ pub fn level_color(c: &Palette, level: u8) -> Color {
     }
 }
 
+/// The icons of the dock are larger, and stand further apart.
+const LARGER: f32 = 1.6;
+pub fn slot(st: &State) -> f32 {
+    if st.cfg.bar.split() {
+        (st.cfg.bar.icon_size * LARGER + 22.0).round()
+    } else {
+        SLOT
+    }
+}
+
+/// The line between two kinds of things in the dock, with its room.
+const LINE: f32 = 13.0;
+fn line(f: &mut Flow, split: bool, name: &str) {
+    let c = f.c;
+    // It moves aside like everything else there.
+    f.add(LINE, |ui, r| ui.out.sprites.push(Sprite { key: format!("line:{name}"), r: r.center(1.5, if split { 38.0 } else { 20.0 }), draw: Drawn::Dot(c.text.alpha(0.24)), magnify: false }));
+}
+/// What the lines and the Recycle Bin take beside the apps.
+pub fn extras(st: &State, ctx: Ctx) -> f32 {
+    let recent = st.cfg.bar.recent_apps && smooth_core::tasks::divide(&st.tasks_on(ctx.monitor)).is_some();
+    (if recent { LINE } else { 0.0 }) + if st.cfg.bar.bin { LINE + slot(st) } else { 0.0 }
+}
+
 fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
     let c = f.c;
-    let icon = st.cfg.bar.icon_size;
-    f.gap(5.0);
-    f.add(SLOT, |ui, r| {
-        let a = r.center(36.0, 32.0);
+    let split = st.cfg.bar.split();
+    let (slot, pad) = (slot(st), if split { DOCK_PAD } else { 5.0 });
+    let icon = if split { (st.cfg.bar.icon_size * LARGER).round() } else { st.cfg.bar.icon_size };
+    // The light under the pointer.
+    let lit = if split { (slot - 5.0, 58.0) } else { (38.0, 34.0) };
+    f.gap(pad);
+    f.add(slot, |ui, r| {
+        let a = if split { r.center(lit.0, lit.1) } else { r.center(36.0, 32.0) };
         ui.out.sprites.push(Sprite { key: START.into(), r: a.center(icon, icon), draw: Drawn::Mark, magnify: true });
         let s = ui.spot(a, tr("Start"), 11.0, Act::Toggle(What::Start));
         s.alt = Act::Open(What::Menu(Menu::Power));
         s.pic = Some(START.into());
+        if split {
+            s.tip = Some(tr("Start").into());
+            s.glow = None;
+        }
     });
     let tasks = st.tasks_on(ctx.monitor);
     let n = tasks.len().min(ctx.apps);
-    for t in &tasks[..n] {
-        f.add(SLOT, |ui, r| {
+    let divide = smooth_core::tasks::divide(&tasks).filter(|_| st.cfg.bar.recent_apps);
+    for (i, t) in tasks[..n].iter().enumerate() {
+        if divide == Some(i) {
+            line(f, split, "recent");
+        }
+        f.add(slot, |ui, r| {
             let name = st.app_name(&t.id);
             let on = t.windows.contains(&st.active);
             let alert = st.alert(t);
             let open = if t.windows.is_empty() { String::new() } else { format!(", {}", plural(t.windows.len() as u64, "window", "windows")) };
-            let s = ui.spot(r.center(38.0, 34.0), &format!("{name}{open}"), 11.0, Act::App(t.id.clone()));
+            let s = ui.spot(r.center(lit.0, lit.1), &format!("{name}{open}"), 11.0, Act::App(t.id.clone()));
             s.alt = Act::Open(What::Menu(Menu::App(t.id.clone())));
             s.tip = Some(name.clone());
             s.drag = Some(t.id.clone());
             s.pic = s.drag.clone();
+            if split {
+                s.glow = None;
+            }
             let icon = rect(r.cx() - icon / 2.0, r.cy() - icon / 2.0 - 1.0, icon, icon);
             let key = st.cfg.bar.icons.get(&t.id).unwrap_or(&t.id);
             let draw = match ui.st.icon(key) {
@@ -495,6 +640,9 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
                 } else {
                     4.0
                 };
+                // As large as before, whatever the size of the rest.
+                let k = if split { 1.25 } else { 1.0 };
+                let w = w * k;
                 let col = if alert {
                     c.warn
                 } else if on {
@@ -502,18 +650,36 @@ fn apps(f: &mut Flow, st: &State, ctx: Ctx) {
                 } else {
                     c.faint
                 };
-                ui.out.sprites.push(Sprite { key: format!("dot:{}", t.id), r: rect(r.cx() - w / 2.0, r.bottom() - 6.0, w, 3.4), draw: Drawn::Dot(col), magnify: false });
+                ui.out.sprites.push(Sprite { key: format!("dot:{}", t.id), r: rect(r.cx() - w / 2.0, r.bottom() - if split { 9.0 } else { 6.0 }, w, 3.4 * k), draw: Drawn::Dot(col), magnify: false });
             }
         });
     }
     if n < tasks.len() {
-        f.add(SLOT, |ui, r| {
+        f.add(slot, |ui, r| {
             let alert = tasks[n..].iter().any(|t| st.alert(t));
             ui.p.icon(g::MORE, r, 16.0, if alert { c.warn } else { c.dim });
             ui.spot(r.center(36.0, 32.0), tr("More apps"), 11.0, Act::Toggle(What::Widget(Island::Apps)));
         });
     }
-    f.gap(5.0);
+    if st.cfg.bar.bin {
+        line(f, split, "bin");
+        f.add(slot, |ui, r| {
+            let name = tr("Recycle Bin");
+            let s = ui.spot(r.center(lit.0, lit.1), name, 11.0, Act::Bin);
+            s.alt = Act::Open(What::Menu(Menu::Bin));
+            s.tip = Some(if st.bin > 0 { format!("{name} ({})", st.bin) } else { name.into() });
+            s.pic = Some(crate::icons::BIN.into());
+            if split {
+                s.glow = None;
+            }
+            let draw = match ui.st.icon(if st.bin > 0 { crate::icons::BIN_FULL } else { crate::icons::BIN }) {
+                Some(b) => Drawn::Icon(b, 1.0),
+                None => Drawn::Letter(name.into()),
+            };
+            ui.out.sprites.push(Sprite { key: crate::icons::BIN.into(), r: rect(r.cx() - icon / 2.0, r.cy() - icon / 2.0 - 1.0, icon, icon), draw, magnify: true });
+        });
+    }
+    f.gap(pad);
 }
 
 /// What an agent is up to.
@@ -548,19 +714,22 @@ pub fn music_color(st: &State) -> Color {
 /// Where the picture of a screenshot sits in the pill.
 pub fn shot_place(st: &State) -> Option<Rect> {
     let p = st.stash.get(st.shot?.id)?.picture?;
-    let w = (SHOT_H * p.w as f32 / p.h.max(1) as f32).clamp(SHOT_H, 64.0).round();
-    Some(rect(SHOT_GAP, (PILL_H - SHOT_H) / 2.0, w, SHOT_H))
+    let (all, h) = if st.cfg.bar.split() { (TOP_H, TOP_H - 6.0) } else { (PILL_H, SHOT_H) };
+    let w = (h * p.w as f32 / p.h.max(1) as f32).clamp(h, 64.0).round();
+    Some(rect(SHOT_GAP, (all - h) / 2.0, w, h))
 }
 
 fn pill(f: &mut Flow, st: &State) {
     let c = f.c;
+    // On the bar along the top there is room for one line only.
+    let slim = st.cfg.bar.split();
     match st.pill() {
         Pill::Idle => {
-            f.gap(18.0);
+            f.gap(if slim { 11.0 } else { 18.0 });
             f.add(8.0, |ui, r| ui.p.circle(r.cx(), r.cy(), 3.5, c.accent));
             f.gap(9.0);
-            f.text(&greeting(st), 13.5, 600, c.text);
-            f.gap(20.0);
+            f.text(&greeting(st), if slim { 13.0 } else { 13.5 }, 600, c.text);
+            f.gap(if slim { 12.0 } else { 20.0 });
         }
         Pill::Agents => {
             let list = st.busy_agents();
@@ -568,7 +737,7 @@ fn pill(f: &mut Flow, st: &State) {
             let waits = a.phase.waits();
             f.gap(11.0);
             f.add(26.0, |ui, r| match st.t3() {
-                Some(a) => ui.picture(&IconRef::App(a.id.clone()), r.center(26.0, 26.0)),
+                Some(a) => ui.picture(&IconRef::App(a.id.clone()), if slim { r.center(16.0, 16.0) } else { r.center(26.0, 26.0) }),
                 None => ui.p.icon(g::CODE, r, 16.0, c.dim),
             });
             f.gap(10.0);
@@ -580,7 +749,7 @@ fn pill(f: &mut Flow, st: &State) {
             };
             let w = f.sh.measure(&title, 13.0, 600, None).0.ceil() + 2.0;
             f.add(w.clamp(60.0, 230.0), |ui, r| {
-                if n > 1 {
+                if n > 1 || slim {
                     return ui.text(&title, r, 13.0, 600, if waits { c.warn } else { c.text });
                 }
                 ui.text(&title, rect(r.x, 6.0, r.w, 18.0), 13.0, 600, c.text);
@@ -591,19 +760,20 @@ fn pill(f: &mut Flow, st: &State) {
         Pill::Media => {
             let Some(t) = &st.track else { return };
             f.gap(8.0);
-            f.add(30.0, |ui, r| {
-                let r = r.center(30.0, 30.0);
+            let side = if slim { 16.0 } else { 30.0 };
+            f.add(side, |ui, r| {
+                let r = r.center(side, side);
                 match &st.cover {
-                    Some(k) => ui.p.image(&k.1, r, 9.0, 1.0),
+                    Some(k) => ui.p.image(&k.1, r, side * 0.3, 1.0),
                     None => ui.picture(&IconRef::App(t.app.clone()), r),
                 }
             });
             f.gap(10.0);
-            let w = f.sh.measure(&t.title, 13.0, 600, None).0.max(f.sh.measure(&t.artist, 11.5, 400, None).0).ceil() + 2.0;
+            let w = f.sh.measure(&t.title, 13.0, 600, None).0.max(if slim { 0.0 } else { f.sh.measure(&t.artist, 11.5, 400, None).0 }).ceil() + 2.0;
             let shown = w.clamp(60.0, 210.0);
             f.add(shown, |ui, r| {
                 let full = ui.p.measure(&t.title, 13.0, 600);
-                let (title, artist) = if t.artist.is_empty() { (r, None) } else { (rect(r.x, 6.0, r.w, 18.0), Some(rect(r.x, 23.0, r.w, 16.0))) };
+                let (title, artist) = if t.artist.is_empty() || slim { (r, None) } else { (rect(r.x, 6.0, r.w, 18.0), Some(rect(r.x, 23.0, r.w, 16.0))) };
                 let style = Ui::style(13.0, 600, c.text, Align::Left);
                 if full > r.w && st.cfg.look.marquee && st.look.animations {
                     ui.out.marquee = Some((title, t.title.clone(), style));
@@ -614,20 +784,25 @@ fn pill(f: &mut Flow, st: &State) {
                     ui.text(&t.artist, a, 11.5, 400, c.dim);
                 }
             });
+            if slim && !t.artist.is_empty() {
+                f.gap(8.0);
+                let w = f.sh.measure(&t.artist, 12.5, 400, None).0.min(140.0).ceil() + 1.0;
+                f.add(w, |ui, r| ui.text(&t.artist, r, 12.5, 400, c.dim));
+            }
             f.gap(14.0);
-            f.add(26.0, |ui, r| ui.out.wave = Some((r.center(26.0, 20.0), music_color(st))));
-            f.gap(16.0);
+            f.add(26.0, |ui, r| ui.out.wave = Some((r.center(26.0, if slim { 12.0 } else { 20.0 }), if slim { c.text } else { music_color(st) })));
+            f.gap(if slim { 11.0 } else { 16.0 });
         }
         Pill::Timer => {
             let Some(t) = &st.timer else { return };
             let left = t.left().as_secs_f32();
             f.gap(10.0);
             f.add(28.0, |ui, r| {
-                ui.p.ring(r.cx(), r.cy(), 12.0, 3.0, left / t.total.max(1) as f32, c.accent, c.track);
-                ui.p.icon(if t.focus { g::FOCUS } else { g::TIMER }, r, 11.0, c.dim);
+                ui.p.ring(r.cx(), r.cy(), if slim { 8.0 } else { 12.0 }, if slim { 2.0 } else { 3.0 }, left / t.total.max(1) as f32, c.accent, c.track);
+                ui.p.icon(if t.focus { g::FOCUS } else { g::TIMER }, r, if slim { 8.0 } else { 11.0 }, c.dim);
             });
             f.gap(10.0);
-            f.sized(&countdown(left.ceil() as i64), &countdown(t.total), 15.0, 600, c.text);
+            f.sized(&countdown(left.ceil() as i64), &countdown(t.total), if slim { 13.5 } else { 15.0 }, 600, c.text);
             f.gap(8.0);
             f.text(
                 if t.paused.is_some() {
@@ -643,33 +818,11 @@ fn pill(f: &mut Flow, st: &State) {
             );
             f.gap(10.0);
             f.add(30.0, |ui, r| {
-                let r = r.center(30.0, 30.0);
+                let r = if slim { r.center(20.0, 20.0) } else { r.center(30.0, 30.0) };
                 let (gl, l) = if t.paused.is_some() { (g::PLAY, tr("Resume")) } else { (g::PAUSE, tr("Pause")) };
                 ui.icon_button(r, gl, l, Act::TimerPause);
             });
             f.gap(8.0);
-        }
-        Pill::Toast => {
-            let Some(Toast { note: n, .. }) = &st.toast else { return };
-            f.gap(16.0);
-            f.add(32.0, |ui, r| match smooth_core::color::Color::parse(&n.body) {
-                _ if !n.aumid.is_empty() || n.face.is_some() => ui.sender(n, r.center(34.0, 34.0)),
-                Some(picked) => ui.p.fill(r.center(30.0, 30.0), 9.0, picked),
-                None if n.app == smooth_core::APP => super::welcome::mark(ui, r.center(26.0, 26.0)),
-                None => ui.p.icon(g::BELL, r, 20.0, c.dim),
-            });
-            f.gap(13.0);
-            let body = n.body.replace('\n', " · ");
-            let w = f.sh.measure(&n.title, 13.5, 600, None).0.max(f.sh.measure(&body, 12.5, 400, None).0).clamp(150.0, 330.0).ceil() + 2.0;
-            f.add(w, |ui, r| {
-                ui.text(if n.title.is_empty() { &n.app } else { &n.title }, rect(r.x, 11.0, r.w, 20.0), 13.5, 600, c.text);
-                ui.text(if body.is_empty() { &n.app } else { &body }, rect(r.x, 31.0, r.w, 18.0), 12.5, 400, c.dim);
-            });
-            f.gap(8.0);
-            f.add(30.0, |ui, r| {
-                ui.icon_button(r.center(28.0, 28.0), g::CLOSE, tr("Dismiss"), Act::NoteDismiss(n.id));
-            });
-            f.gap(12.0);
         }
         Pill::Shot => {
             let Some((shot, item, place)) = st.shot.and_then(|s| Some((s, st.stash.get(s.id)?, shot_place(st)?))) else { return };
@@ -678,8 +831,9 @@ fn pill(f: &mut Flow, st: &State) {
                 let r = r.center(place.w, place.h);
                 match item.face().and_then(|p| st.icon(&format!("{}{p}", crate::icons::BIG))) {
                     Some(b) if !shot.away => {
-                        ui.p.image(&b, r, SHOT_ROUND, 1.0);
-                        ui.p.stroke(r, SHOT_ROUND, 1.0, c.line);
+                        let round = if slim { 6.0 } else { SHOT_ROUND };
+                        ui.p.image(&b, r, round, 1.0);
+                        ui.p.stroke(r, round, 1.0, c.line);
                     }
                     // Its place, until it is there.
                     _ => ui.p.fill(r, SHOT_ROUND, c.track),
@@ -687,8 +841,11 @@ fn pill(f: &mut Flow, st: &State) {
             });
             f.gap(11.0);
             let (title, sub) = (tr("Screenshot"), tr("Drag it anywhere"));
-            let w = f.sh.measure(title, 13.0, 600, None).0.max(f.sh.measure(sub, 11.5, 400, None).0).ceil() + 2.0;
+            let w = f.sh.measure(title, 13.0, 600, None).0.max(if slim { 0.0 } else { f.sh.measure(sub, 11.5, 400, None).0 }).ceil() + 2.0;
             f.add(w, |ui, r| {
+                if slim {
+                    return ui.text(title, r, 13.0, 600, c.text);
+                }
                 ui.text(title, rect(r.x, 6.0, r.w, 18.0), 13.0, 600, c.text);
                 ui.text(sub, rect(r.x, 23.0, r.w, 16.0), 11.5, 400, c.dim);
             });
@@ -699,7 +856,7 @@ fn pill(f: &mut Flow, st: &State) {
             f.gap(18.0);
             f.icon(g::KEY, 14.0, c.dim);
             f.gap(9.0);
-            f.text(&spaced(&k.digits), 16.0, 600, c.text);
+            f.text(&spaced(&k.digits), if slim { 14.0 } else { 16.0 }, 600, c.text);
             f.gap(10.0);
             f.icon(if k.copied { g::CHECK } else { g::COPY }, 14.0, if k.copied { c.good } else { c.dim });
             f.gap(18.0);

@@ -121,8 +121,12 @@ struct Head {
     decimal_comma: bool,
     /// `{}%`, unless the sign stands elsewhere.
     percent: &'static str,
+    /// `午前{}|午後{}`, for languages that have their own way of a 12-hour clock. Noon and midnight are 0 there.
+    clock12: Vec<&'static str>,
     /// How a date is written, with `{weekday}`, `{day}` and `{month}`.
     long_date: &'static str,
+    /// The short one next to the clock, also with `{mon}`, three letters of the month. Like the long one, if not given.
+    bar_date: &'static str,
     /// The same with `{month}` and `{year}`.
     month_year: &'static str,
     months: Vec<&'static str>,
@@ -156,7 +160,9 @@ impl Head {
             rule: Rule::OneOther,
             decimal_comma: false,
             percent: "{}%",
+            clock12: vec![],
             long_date: "{weekday}, {month} {day}",
+            bar_date: "",
             month_year: "{month} {year}",
             months: vec![],
             months_nominative: vec![],
@@ -181,7 +187,9 @@ impl Head {
                 }
                 "decimal" => c.decimal_comma = value == ",",
                 "percent" => c.percent = value,
+                "clock12" => c.clock12 = list(value),
                 "long_date" => c.long_date = value,
+                "bar_date" => c.bar_date = value,
                 "month_year" => c.month_year = value,
                 "months" => c.months = list(value),
                 "months_nominative" => c.months_nominative = list(value),
@@ -319,6 +327,15 @@ pub fn percent(n: impl std::fmt::Display) -> String {
     current().head().percent.replace("{}", &n.to_string())
 }
 
+/// `15:05`, `3:05 PM`, or `午後3:05`.
+pub fn clock(minutes: i64, h24: bool) -> String {
+    let (h, m) = (minutes / 60 % 24, minutes % 60);
+    match current().head().clock12.get((h >= 12) as usize) {
+        Some(form) if !h24 => form.replace("{}", &format!("{}:{m:02}", h % 12)),
+        _ => crate::date::clock(minutes, h24),
+    }
+}
+
 /// A name from the list of the language, or from English where it has none.
 fn name(of: fn(&Head) -> &Vec<&'static str>, i: usize) -> &'static str {
     of(current().head()).get(i).or_else(|| of(LOCALES[SOURCE].head()).get(i)).copied().unwrap_or_default()
@@ -345,6 +362,15 @@ pub fn capital(s: &str) -> String {
 pub fn long_date(d: crate::date::Date) -> String {
     let month = name(|c| &c.months, (d.m.max(1) as usize - 1) % 12);
     current().head().long_date.replace("{weekday}", weekday(d.weekday())).replace("{day}", &d.d.to_string()).replace("{month}", month)
+}
+
+/// `Wed Dec 16`, `12月16日(水)`.
+pub fn bar_date(d: crate::date::Date) -> String {
+    let month = name(|c| &c.months, (d.m.max(1) as usize - 1) % 12);
+    let head = current().head();
+    let form = if head.bar_date.is_empty() { head.long_date.replace("{weekday},", "{weekday}") } else { head.bar_date.into() };
+    let mon: String = month.chars().take(3).collect();
+    form.replace("{weekday}", weekday_short(d.weekday())).replace("{day}", &d.d.to_string()).replace("{month}", month).replace("{mon}", &mon)
 }
 
 pub fn span(secs: i64) -> String {
@@ -455,10 +481,23 @@ mod tests {
             set_language(code);
             assert_eq!([long_date(d), month_year(d), plural(5, "window", "windows")], [day, month, windows].map(String::from), "{code}");
         }
+        set_language("ja");
+        assert_eq!([clock(0, false), clock(545, false), clock(720, false), clock(905, false), clock(905, true)], ["午前0:00", "午前9:05", "午後0:00", "午後3:05", "15:05"].map(String::from));
         set_language("tr");
+        assert_eq!(clock(905, false), "3:05 PM");
         assert_eq!((percent(50), exact(90)), ("%50".into(), "1dk 30sn".into()));
         set_language("fr");
         assert_eq!([plural(0, "day", "days"), plural(1, "day", "days"), plural(2, "day", "days")], ["0 jour", "1 jour", "2 jours"].map(String::from));
+        set_language("en");
+    }
+    #[test]
+    fn the_date_next_to_the_clock() {
+        let _one = alone();
+        let d = crate::date::Date::new(2026, 12, 16);
+        for (code, want) in [("en", "Wed Dec 16"), ("ja", "12月16日(水)"), ("de", "Mi 16. Dezember"), ("ko", "12월 16일 (수)")] {
+            set_language(code);
+            assert_eq!(bar_date(d), want);
+        }
         set_language("en");
     }
     #[test]
@@ -477,6 +516,7 @@ mod tests {
                 assert!(v.iter().all(|x| !x.is_empty()), "{}: {what} has an empty one", l.code);
             }
             assert_eq!(c.percent.matches("{}").count(), 1, "{}: percent", l.code);
+            assert!(c.clock12.is_empty() || c.clock12.len() == 2 && c.clock12.iter().all(|f| f.contains("{}")), "{}: clock12", l.code);
             assert!(["{weekday}", "{day}", "{month}"].iter().all(|p| c.long_date.contains(p)), "{}: long_date", l.code);
             assert!(["{month}", "{year}"].iter().all(|p| c.month_year.contains(p)), "{}: month_year", l.code);
             let w = &c.words;

@@ -32,6 +32,8 @@ pub enum Msg {
     Schemes((Option<os::power::Mode>, Vec<os::power::Plan>)),
     InUse(os::privacy::InUse),
     Notes(os::notify::Event),
+    /// A button of this one could not be pressed any more.
+    Unpressed(os::notify::Note),
     Tray(os::tray::Event),
     Windows(os::wins::Change),
     Stats(os::stats::Stats, Option<Vec<os::stats::Process>>),
@@ -46,6 +48,7 @@ pub enum Msg {
     Apps(Vec<os::apps::App>),
     /// Installed apps changed on this computer.
     AppsChanged,
+    Bin(u64),
     /// What is pinned to the Windows taskbar.
     Pins(Vec<smooth_core::tasks::Shortcut>),
     Name(String, String),
@@ -252,6 +255,15 @@ pub fn apps(link: &Link) {
 }
 /// Remove an app, and tell when it is gone. An uninstaller asks questions and starts others to do the
 /// work, so what counts is the list of Windows. After ten minutes nobody waits any more.
+/// Press a button of a notification.
+pub fn press(link: &Link, n: os::notify::Note, button: usize) {
+    let post = link.post(Msg::Unpressed);
+    thread("button", move || {
+        if !os::banner::press(&n, button) {
+            post(n);
+        }
+    });
+}
 pub fn uninstall(link: &Link, a: os::apps::App) {
     let link = link.clone();
     thread("uninstall", move || {

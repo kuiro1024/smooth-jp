@@ -331,16 +331,40 @@ pub fn pair(x: i32, y: i32, w: i32, h: i32) -> Result<(isize, isize)> {
         let input = CreateWindowExW(common, CLASS, &HSTRING::from(smooth_core::APP), WS_POPUP, x, y, 1, 1, None, None, Some(hi.into()), None).inspect_err(|_| destroy(id(show)))?;
         SetWindowRgn(input, Some(CreateRectRgn(0, 0, 0, 0)), false);
         for h in [show, input] {
-            // They cover the whole screen, but are not a program in full screen. Without this mark Windows takes them for one,
-            // turns on "do not disturb" by itself, and notifications arrive without a sound.
-            let _ = SetPropW(h, w!("NonRudeHWND"), Some(HANDLE(1 as _)));
-            let on = BOOL(1);
-            use windows::Win32::Graphics::Dwm::*;
-            let _ = DwmSetWindowAttribute(h, DWMWA_USE_HOSTBACKDROPBRUSH, &on as *const _ as _, 4);
-            // Neither shows up in Win+Tab, and "show desktop" leaves them alone.
-            let _ = DwmSetWindowAttribute(h, DWMWA_EXCLUDED_FROM_PEEK, &on as *const _ as _, 4);
+            furnish(h);
         }
         Ok((id(show), id(input)))
+    }
+}
+fn furnish(h: HWND) {
+    unsafe {
+        // They cover the whole screen, but are not a program in full screen. Without this mark Windows takes them for one,
+        // turns on "do not disturb" by itself, and notifications arrive without a sound.
+        let _ = SetPropW(h, w!("NonRudeHWND"), Some(HANDLE(1 as _)));
+        let on = BOOL(1);
+        use windows::Win32::Graphics::Dwm::*;
+        let _ = DwmSetWindowAttribute(h, DWMWA_USE_HOSTBACKDROPBRUSH, &on as *const _ as _, 4);
+        // Neither shows up in Win+Tab, and "show desktop" leaves them alone.
+        let _ = DwmSetWindowAttribute(h, DWMWA_EXCLUDED_FROM_PEEK, &on as *const _ as _, 4);
+    }
+}
+/// One more window over a whole screen that lets every click through. Hidden at first.
+pub fn cover(x: i32, y: i32, w: i32, h: i32) -> Result<isize> {
+    unsafe {
+        let hi = GetModuleHandleW(None)?;
+        let style = WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TRANSPARENT | WS_EX_LAYERED;
+        let h = CreateWindowExW(style, CLASS, w!(""), WS_POPUP, x, y, w, h, None, None, Some(hi.into()), None)?;
+        let _ = SetLayeredWindowAttributes(h, COLORREF(0), 255, LWA_ALPHA);
+        furnish(h);
+        Ok(id(h))
+    }
+}
+/// Put a window right below another one, if it is not there yet.
+pub fn tuck(h: isize, upper: isize) {
+    unsafe {
+        if GetWindow(hwnd(h), GW_HWNDPREV).map(id).unwrap_or(0) != upper {
+            let _ = SetWindowPos(hwnd(h), Some(hwnd(upper)), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+        }
     }
 }
 /// Move and resize a window without activating or redrawing it.

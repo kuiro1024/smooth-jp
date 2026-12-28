@@ -15,7 +15,10 @@ macro_rules! choice {
     };
 }
 
-choice!(Edge { Bottom, Top });
+choice!(
+    /// Where the bar is. `Both`: a thin bar with the information along the top, the apps in a dock at the bottom.
+    Edge { Bottom, Top, Both }
+);
 choice!(
     /// Which open apps the bar of a screen shows, when there is one on every screen. `MainAndOwn`: all of them on the
     /// main one, elsewhere those with a window there. `Own`: on each those with a window there; pins stay on the main one.
@@ -49,7 +52,11 @@ choice!(
     /// What the disk island tells: the space that is left, or how busy the drive is.
     DiskShows { Free, Activity }
 );
-choice!(Glass { Live, Wallpaper, Solid });
+choice!(Glass { Live, Refract, Wallpaper, Solid });
+choice!(
+    /// What becomes of the rest of the screen while a panel is open.
+    Behind { Blurred, Dimmed, Unchanged }
+);
 choice!(Theme { Dark, Light, Auto });
 choice!(MotionStyle { Springy, Calm });
 choice!(MotionSpeed { Normal, Relaxed, Snappy });
@@ -105,6 +112,10 @@ pub enum Island {
     Wallpaper,
     Tray,
     ShowDesktop,
+    /// The button for Start, the weather and the glass of the bar along the top. Only there, and never in `order`.
+    Launcher,
+    Weather,
+    Band,
 }
 
 impl Island {
@@ -122,10 +133,17 @@ impl Island {
         Island::Wallpaper,
         Island::Tray,
         Island::ShowDesktop,
+        Island::Launcher,
+        Island::Weather,
+        Island::Band,
     ];
     /// The pill and the apps are the bar itself; the rest can be switched off.
     pub fn fixed(self) -> bool {
-        matches!(self, Island::Pill | Island::Apps | Island::Status)
+        matches!(self, Island::Pill | Island::Apps | Island::Status) || self.extra()
+    }
+    /// Belongs to the bar along the top and has no place of its own in the order.
+    pub fn extra(self) -> bool {
+        matches!(self, Island::Launcher | Island::Weather | Island::Band)
     }
 }
 
@@ -152,6 +170,10 @@ pub struct General {
     pub name: String,
     pub size: Size,
     pub replace_taskbar: bool,
+    /// Round corners for maximised and snapped windows, too.
+    pub round_windows: bool,
+    /// Some space around snapped windows.
+    pub space_windows: bool,
     pub win_key: bool,
     pub alt_tab: bool,
     pub media_keys: bool,
@@ -178,6 +200,8 @@ pub struct Look {
     pub speed: MotionSpeed,
     pub marquee: bool,
     pub album_colour: bool,
+    pub behind_quick: Behind,
+    pub behind_panels: Behind,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -195,6 +219,10 @@ pub struct Bar {
     pub reserve_space: bool,
     /// App icon size in device-independent pixels.
     pub icon_size: f32,
+    /// The apps used last, behind the pins.
+    pub recent_apps: bool,
+    /// The Recycle Bin at the end of the apps.
+    pub bin: bool,
     pub magnify: bool,
     pub middle_click_closes: bool,
     pub labels: bool,
@@ -223,6 +251,14 @@ impl Bar {
 }
 
 impl Bar {
+    /// Information along the top, apps in a dock at the bottom.
+    pub fn split(&self) -> bool {
+        self.edge == Edge::Both
+    }
+    /// Panels open beside the bar. A bar in two parts has no room for them to grow out of.
+    pub fn floats(&self) -> bool {
+        self.floating_panels || self.split()
+    }
     pub const ICON_SIZE_MIN: f32 = 16.0;
     pub const ICON_SIZE_MAX: f32 = 32.0;
 }
@@ -309,6 +345,8 @@ impl Default for General {
             name: String::new(),
             size: Size::Normal,
             replace_taskbar: true,
+            round_windows: true,
+            space_windows: true,
             win_key: true,
             alt_tab: true,
             media_keys: true,
@@ -332,6 +370,8 @@ impl Default for Look {
             speed: MotionSpeed::Normal,
             marquee: true,
             album_colour: true,
+            behind_quick: Behind::Dimmed,
+            behind_panels: Behind::Dimmed,
         }
     }
 }
@@ -343,6 +383,8 @@ impl Default for Bar {
             order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
             all_screens: true,
             apps_on: AppsOn::Everywhere,
+            recent_apps: true,
+            bin: true,
             floating_panels: false,
             hide: Hide::Never,
             reserve_space: true,
@@ -449,7 +491,7 @@ impl Config {
             self.general.language = crate::i18n::AUTO.into();
         }
         let mut seen = std::collections::HashSet::new();
-        self.bar.order.retain(|i| seen.insert(*i));
+        self.bar.order.retain(|i| !i.extra() && seen.insert(*i));
         for (must, at) in [(Island::Pill, self.bar.order.len() / 2), (Island::Status, 0), (Island::Apps, usize::MAX)] {
             if !self.bar.order.contains(&must) {
                 self.bar.order.insert(at.min(self.bar.order.len()), must);

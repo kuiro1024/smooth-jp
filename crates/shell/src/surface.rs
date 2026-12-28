@@ -4,11 +4,13 @@ use crate::state::{Field, State, What};
 use crate::ui::{draw_sprite, Ctx, Drawn, Out, Spot, Sprite, Ui};
 use crate::views;
 use smooth_compose::glass::{fade, go, scale, zoom};
-use smooth_compose::parts::{glide, soft_edges, Caret, Frame, Lens, Marquee, Wave};
+use smooth_compose::jelly::{Bend, Jelly};
+use smooth_compose::lens::Lens;
+use smooth_compose::parts::{glide, soft_edges, Caret, Frame, Marquee, Wave};
 use smooth_compose::play;
 use smooth_compose::{Gfx, Glass, GlassStyle, Layer, Shape};
 use smooth_core::color::Color;
-use smooth_core::config::Edge;
+use smooth_core::config::{Edge, Island};
 use smooth_core::{rect, Rect};
 use smooth_motion::{Motion, Spring};
 use std::collections::{BTreeMap, HashMap};
@@ -55,6 +57,60 @@ pub enum Place {
     Body(usize),
 }
 
+/// A part of a page that can swell, stretch and wobble: what it shows, and the light on it.
+struct Piece {
+    host: ContainerVisual,
+    light: Frame,
+    bend: Rc<Jelly>,
+    /// Where it belongs, in pixels of the page or of the scrolled part.
+    r: Rect,
+}
+impl Piece {
+    fn new(cx: &Cx, bend: Rc<Jelly>, r: Rect, shows: &SpriteVisual, light: Color, above: bool) -> Result<Piece> {
+        let host = cx.gfx.compositor.CreateContainerVisual()?;
+        bend.tie(&host, r)?;
+        host.Children()?.InsertAtTop(shows)?;
+        let light = Frame::new(cx.gfx, (r.w, r.h), 0.0, light)?;
+        if above {
+            host.Children()?.InsertAtTop(&light.visual)?;
+        } else {
+            host.Children()?.InsertAtBottom(&light.visual)?;
+        }
+        Ok(Piece { host, light, bend, r })
+    }
+    fn rest(&self, cx: &Cx) -> Result<()> {
+        // What was only pointed at goes back quietly.
+        let now = self.bend.at(Instant::now());
+        let far = now.x.abs() + now.y.abs() > cx.scale;
+        self.bend.to(Bend::REST, if far { cx.motion.wobble() } else { cx.motion.swell() })
+    }
+    fn swell(&self, cx: &Cx, on: Option<Spring>) -> Result<()> {
+        self.bend.to(if cx.motion.reduced { Bend::REST } else { Bend::grown(self.r, SWELL * cx.scale) }, on)
+    }
+}
+/// A button that has left what is painted around it, for as long as it moves.
+struct Raised {
+    place: Place,
+    label: String,
+    piece: Piece,
+    layer: Layer,
+    /// Back in its place by then.
+    until: Option<Instant>,
+}
+/// Something a finger can play with.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Part {
+    /// One of the pieces of glass.
+    Cell(usize),
+    Raised(Place),
+}
+/// Where a button is when it is by itself, in pixels: whole ones, and all that sticks out of it.
+fn alone(r: Rect, k: f32) -> Rect {
+    px(r, k).inset(-1.0, -1.0)
+}
+/// How much larger something gets under the pointer.
+const SWELL: f32 = 7.0;
+
 /// The scrolled part. It is painted in strips, and only the ones near the view exist.
 struct Body {
     clip: ContainerVisual,
@@ -68,6 +124,8 @@ struct Body {
     area: Rect,
     total: f32,
     scroll: f32,
+    /// What is shown by itself at the moment, in pixels.
+    holes: Vec<Rect>,
     out: Out,
 }
 
@@ -89,7 +147,7 @@ impl Body {
         thumb.SetOpacity(0.0)?;
         clip.Children()?.InsertAtTop(&thumb)?;
         host.Children()?.InsertAtTop(&clip)?;
-        Ok(Body { clip, scroller, strips: BTreeMap::new(), hover, ring: None, focus: None, caret: None, thumb, area, total, scroll: 0.0, out: Out::default() })
+        Ok(Body { clip, scroller, strips: BTreeMap::new(), hover, ring: None, focus: None, caret: None, thumb, area, total, scroll: 0.0, holes: vec![], out: Out::default() })
     }
     fn paint(&mut self, cx: &Cx, w: &What, again: bool) -> Result<()> {
         let k = cx.scale;
@@ -114,15 +172,8 @@ impl Body {
             if fresh {
                 self.strips.insert(i, cx.gfx.layer()?);
             }
+            self.strip(cx, w, i, y, h)?;
             let l = &self.strips[&i];
-            let out = &mut self.out;
-            l.paint(self.area.w, h, k, |p| {
-                p.inner(rect(0.0, -y, self.area.w, self.total), |p| {
-                    let mut ui = Ui::new(p, cx.st, cx.ctx);
-                    views::body(&mut ui, w);
-                    *out = ui.out;
-                })
-            })?;
             if fresh {
                 let top = (y * k).round();
                 l.visual.SetOffset(Vector3 { X: 0.0, Y: top, Z: 0.0 })?;
@@ -162,6 +213,35 @@ impl Body {
             }
         }
         Ok(())
+    }
+    fn strip(&mut self, cx: &Cx, w: &What, i: i32, y: f32, h: f32) -> Result<()> {
+        let (k, holes, out) = (cx.scale, &self.holes, &mut self.out);
+        self.strips[&i].paint(self.area.w, h, k, |p| {
+            p.inner(rect(0.0, -y, self.area.w, self.total), |p| {
+                let mut ui = Ui::new(p, cx.st, cx.ctx);
+                views::body(&mut ui, w);
+                *out = ui.out;
+                for r in holes {
+                    p.erase(rect(r.x / k, r.y / k, r.w / k, r.h / k));
+                }
+            })
+        })
+    }
+    /// Paint again where `r`, in pixels, is.
+    fn mend(&mut self, cx: &Cx, w: &What, r: Rect) -> Result<()> {
+        let k = cx.scale;
+        for i in self.strips.keys().copied().collect::<Vec<_>>() {
+            let (y, h) = strip(i, self.total, k);
+            if r.bottom() > y * k - 1.0 && r.y < (y + h) * k + 1.0 {
+                self.strip(cx, w, i, y, h)?;
+            }
+        }
+        Ok(())
+    }
+    /// Can all of this be seen, clear of the edges where everything fades?
+    fn clear_of_edges(&self, r: Rect) -> bool {
+        let soft = |on: bool| if on { 26.0 } else { 0.0 };
+        r.y >= self.scroll + soft(self.scroll > 0.5) && r.bottom() <= self.scroll + self.area.h - soft(self.scroll < self.limit() - 0.5)
     }
     /// Scroll no further than it takes to see all of `r`.
     fn show(&mut self, cx: &Cx, w: &What, r: Rect) -> Result<()> {
@@ -233,6 +313,16 @@ pub enum Poke {
 }
 /// How far a hop goes when something opens, and when it only comes to the front.
 pub const LEAP: f32 = 15.0;
+/// How high icons bounce in a dock.
+const BOUNCE: f32 = 26.0;
+/// How long one bounce takes there.
+pub fn bounce(m: Motion) -> Duration {
+    m.hop().mul_f32(1.25)
+}
+/// Do the icons move aside for each other?
+fn docked(cx: &Cx) -> bool {
+    cx.st.cfg.bar.split() && cx.st.cfg.bar.magnify && !cx.motion.reduced
+}
 pub const STEP: f32 = 6.0;
 
 /// One content of the glass. Another panel is a new page fading in; another list under the
@@ -252,9 +342,17 @@ pub struct Page {
     sprites: HashMap<String, Live>,
     /// On their way out: from where to take them, and when.
     gone: Vec<(ContainerVisual, Visual, Instant)>,
-    turned: bool,
     /// Follows the pointer, so it is not told where to be.
     pub held: Option<String>,
+    /// The light under the pointer, and the frame of the keyboard.
+    light: Color,
+    line: Color,
+    /// Its pieces, if the glass is in pieces.
+    cells: Vec<Piece>,
+    raised: Vec<Raised>,
+    under: Option<Part>,
+    /// In units of the interface.
+    units: (f32, f32),
     pub out: Out,
 }
 
@@ -280,8 +378,13 @@ impl Page {
             marquee: None,
             sprites: HashMap::new(),
             gone: vec![],
-            turned: false,
             held: None,
+            light: cx.st.pal.glow,
+            line: cx.st.pal.text,
+            cells: vec![],
+            raised: vec![],
+            under: None,
+            units: (0.0, 0.0),
             out: Out::default(),
         })
     }
@@ -289,6 +392,183 @@ impl Page {
     fn drop_part(&self, v: &impl Interface) {
         if let Ok(v) = v.cast::<Visual>() {
             let _ = self.root.Children().and_then(|c| c.Remove(&v));
+        }
+    }
+
+    /// Paint everything but the scrolled part.
+    fn chrome(&mut self, cx: &Cx, w: &What) -> Result<()> {
+        let k = cx.scale;
+        let mut out = Out::default();
+        let holes: Vec<Rect> = self.raised.iter().filter(|r| matches!(r.place, Place::Chrome(_))).map(|r| r.piece.r).collect();
+        self.chrome.paint(self.units.0, self.units.1, k, |p| {
+            let mut ui = Ui::new(p, cx.st, cx.ctx);
+            views::draw(&mut ui, w);
+            out = ui.out;
+            for r in holes {
+                p.erase(rect(r.x / k, r.y / k, r.w / k, r.h / k));
+            }
+        })?;
+        self.out = out;
+        Ok(())
+    }
+    /// What a finger at this place plays with.
+    fn part(&self, cx: &Cx, p: Place) -> Option<Part> {
+        let s = self.spot(p)?;
+        if let Place::Chrome(_) = p {
+            let r = px(s.r, cx.scale);
+            if let Some(n) = self.cells.iter().position(|c| c.r.contains(r.cx(), r.cy())) {
+                // A list in a piece of glass does not bend with it.
+                let list = self.body.as_ref().map(|b| px(b.area, cx.scale));
+                return list.is_none_or(|l| !self.cells[n].r.contains(l.cx(), l.cy())).then_some(Part::Cell(n));
+            }
+        }
+        let seen = |p| matches!(p, Place::Chrome(_)) || self.body.as_ref().is_some_and(|b| b.clear_of_edges(s.r));
+        (s.soft && !cx.motion.reduced && (self.raised.iter().any(|r| r.place == p) || seen(p))).then_some(Part::Raised(p))
+    }
+    fn piece(&self, p: Part) -> Option<&Piece> {
+        match p {
+            Part::Cell(n) => self.cells.get(n),
+            Part::Raised(p) => self.raised.iter().find(|r| r.place == p).map(|r| &r.piece),
+        }
+    }
+    /// Is there anything to play with? Only what has been pointed at.
+    pub fn soft(&self, p: Place) -> bool {
+        self.under.is_some_and(|u| match u {
+            Part::Raised(q) => p == q,
+            Part::Cell(_) => matches!(p, Place::Chrome(_)),
+        })
+    }
+    /// Paint a button by itself, at the place it has among the others.
+    fn picture(&self, cx: &Cx, w: &What, l: &Layer, p: Place, r: Rect) -> Result<()> {
+        let k = cx.scale;
+        let (all, body) = match (p, &self.body) {
+            (Place::Body(_), Some(b)) => ((b.area.w, b.total), true),
+            _ => (self.units, false),
+        };
+        l.paint((r.w - 0.01) / k, (r.h - 0.01) / k, k, |p| {
+            p.inner(rect(-r.x / k, -r.y / k, all.0, all.1), |p| {
+                let mut ui = Ui::new(p, cx.st, cx.ctx);
+                if body {
+                    views::body(&mut ui, w)
+                } else {
+                    views::draw(&mut ui, w)
+                }
+            })
+        })
+    }
+    fn raise(&mut self, cx: &Cx, w: &What, p: Place) -> Result<()> {
+        if let Some(r) = self.raised.iter_mut().find(|r| r.place == p) {
+            r.until = None;
+            return Ok(());
+        }
+        let Some((r, label)) = self.spot(p).map(|s| (alone(s.r, cx.scale), s.label.clone())) else { return Ok(()) };
+        let layer = cx.gfx.layer()?;
+        self.picture(cx, w, &layer, p, r)?;
+        let piece = Piece::new(cx, Rc::new(Jelly::new(cx.gfx)?), r, &layer.visual, self.light, false)?;
+        match (p, &self.body) {
+            (Place::Body(_), Some(b)) => b.scroller.Children()?.InsertAbove(&piece.host, &b.hover.visual)?,
+            _ => self.root.Children()?.InsertAbove(&piece.host, &self.chrome.visual)?,
+        }
+        self.raised.push(Raised { place: p, label, piece, layer, until: None });
+        self.without(cx, w, p, r)
+    }
+    /// Paint what is around a button that has come or gone.
+    fn without(&mut self, cx: &Cx, w: &What, p: Place, r: Rect) -> Result<()> {
+        match (p, &mut self.body) {
+            (Place::Body(_), Some(b)) => {
+                b.holes = self.raised.iter().filter(|r| matches!(r.place, Place::Body(_))).map(|r| r.piece.r).collect();
+                b.mend(cx, w, r)
+            }
+            (Place::Body(_), None) => Ok(()),
+            _ => self.chrome(cx, w),
+        }
+    }
+    fn lay_down(&self, r: &Raised) {
+        let host = if let (Place::Body(_), Some(b)) = (r.place, &self.body) { &b.scroller } else { &self.root };
+        let _ = host.Children().and_then(|c| c.Remove(&r.piece.host));
+    }
+    /// The page was painted again: raised buttons show what is new, and those that are no longer the same lie down.
+    fn renew(&mut self, cx: &Cx, w: &What, body: bool) -> Result<()> {
+        let all = std::mem::take(&mut self.raised);
+        let mut gone = vec![];
+        for r in all {
+            let mine = matches!(r.place, Place::Body(_)) == body;
+            let same = self.spot(r.place).is_some_and(|s| s.soft && alone(s.r, cx.scale) == r.piece.r && s.label == r.label);
+            if mine && !same {
+                self.lay_down(&r);
+                gone.push((r.place, r.piece.r));
+                continue;
+            }
+            if mine {
+                self.picture(cx, w, &r.layer, r.place, r.piece.r)?;
+            }
+            self.raised.push(r);
+        }
+        if self.under.is_some_and(|u| gone.iter().any(|g| u == Part::Raised(g.0))) {
+            self.under = None;
+        }
+        gone.into_iter().try_for_each(|(p, r)| self.without(cx, w, p, r))
+    }
+    /// Buttons that are back in their places become a part of the page again. Returns when to look again.
+    pub fn mend(&mut self, cx: &Cx, w: &What, now: Instant) -> Option<Instant> {
+        while let Some(i) = self.raised.iter().position(|r| r.until.is_some_and(|t| now >= t)) {
+            let r = self.raised.remove(i);
+            // Painted first, so that it is there without a gap.
+            let _ = self.without(cx, w, r.place, r.piece.r);
+            self.lay_down(&r);
+        }
+        self.raised.iter().filter_map(|r| r.until).min()
+    }
+    /// The same pieces as the glass.
+    fn divide(&mut self, cx: &Cx, glass: &Glass) -> Result<()> {
+        let bends = glass.bends();
+        if bends.len() == self.cells.len() && bends.iter().zip(&self.cells).all(|(b, c)| Rc::ptr_eq(b, &c.bend)) {
+            return Ok(());
+        }
+        let first = self.cells.is_empty();
+        let kids = self.root.Children()?;
+        for c in self.cells.drain(..) {
+            kids.Remove(&c.host)?;
+        }
+        self.under = self.under.filter(|u| matches!(u, Part::Raised(_)));
+        self.chrome.visual.SetIsVisible(bends.is_empty())?;
+        let places: Vec<Rect> = self.out.glass.iter().map(|(r, _)| px(*r, cx.scale)).collect();
+        for (bend, r) in bends.into_iter().zip(places) {
+            let shows = self.chrome.part(r)?;
+            let c = Piece::new(cx, bend, r, &shows, self.light, true)?;
+            kids.InsertAbove(&c.host, &self.chrome.visual)?;
+            self.cells.push(c);
+        }
+        if first && !cx.motion.reduced {
+            // They fly out of the corner where the button is, the near ones first.
+            let (x, y) = (self.size.w * 0.8, 0.0);
+            let far = self.size.w.hypot(self.size.h).max(1.0);
+            for c in &self.cells {
+                let (dx, dy) = (x - c.r.cx(), y - c.r.cy());
+                c.bend.to(Bend { x: dx * 0.16, y: dy * 0.16, w: 0.8, h: 0.8, s: 0.0 }, None)?;
+                c.bend.to(Bend::REST, cx.motion.burst(1.0 - dx.hypot(dy) / far))?;
+            }
+        }
+        Ok(())
+    }
+    /// The finger that holds something has moved by so much.
+    pub fn pull(&self, cx: &Cx, p: Place, (dx, dy): (f32, f32)) -> Result<()> {
+        let Some(c) = self.part(cx, p).and_then(|p| self.piece(p)).filter(|_| !cx.motion.reduced) else { return Ok(()) };
+        let k = cx.scale;
+        c.bend.to(Bend::pulled(c.r, dx * k, dy * k, k), cx.motion.feedback())
+    }
+    /// A slider is pushed past its end.
+    pub fn stretch(&self, cx: &Cx, p: Place, over: f32) -> Result<()> {
+        let Some(c) = self.part(cx, p).and_then(|p| self.piece(p)).filter(|_| !cx.motion.reduced) else { return Ok(()) };
+        c.bend.to(Bend::stretched(c.r, over * cx.scale, cx.scale), cx.motion.feedback())
+    }
+    /// And let go.
+    pub fn release(&self, cx: &Cx, p: Place) -> Result<()> {
+        let Some((u, c)) = self.part(cx, p).and_then(|p| Some((p, self.piece(p)?))) else { return Ok(()) };
+        if self.under == Some(u) {
+            c.swell(cx, cx.motion.wobble())
+        } else {
+            c.bend.to(Bend::REST, cx.motion.wobble())
         }
     }
 
@@ -304,6 +584,13 @@ impl Page {
     /// chrome, so the list cross-fades and starts at its top, however alike the two lists are.
     fn paint(&mut self, cx: &Cx, glass: &Glass, w: &What, at: Rect, swap: bool) -> Result<()> {
         let k = cx.scale;
+        let pal = cx.st.colors(if let What::Island(i) = w { Some(*i) } else { None });
+        if (self.light, self.line) != (pal.glow, pal.text) {
+            (self.light, self.line) = (pal.glow, pal.text);
+            for f in [self.hover.take(), self.focus.take()].into_iter().flatten() {
+                self.drop_part(&f.visual);
+            }
+        }
         let p = px(at, k);
         if (p.w, p.h) != (self.size.w, self.size.h) {
             self.size = p;
@@ -314,18 +601,17 @@ impl Page {
                 self.drop_part(&f.visual);
             }
         }
-        let mut out = Out::default();
-        self.chrome.paint(at.w, at.h, k, |p| {
-            let mut ui = Ui::new(p, cx.st, cx.ctx);
-            views::draw(&mut ui, w);
-            out = ui.out;
-        })?;
-        self.out = out;
+        self.units = (at.w, at.h);
+        self.chrome(cx, w)?;
+        self.renew(cx, w, false)?;
         self.parts(cx)?;
         self.sprites(cx)?;
         match self.out.body {
             Some((area, total)) => {
                 if swap || self.body.as_ref().is_none_or(|b| b.area != area || b.total != total) {
+                    // Nothing stays raised over another list.
+                    self.raised.retain(|r| matches!(r.place, Place::Chrome(_)));
+                    self.under = self.under.filter(|u| !matches!(u, Part::Raised(Place::Body(_))));
                     let was = self.body.take();
                     let mut b = Body::new(cx, &self.root, area, total)?;
                     if swap {
@@ -344,8 +630,10 @@ impl Page {
                     self.body = Some(b);
                 }
                 self.body.as_mut().unwrap().paint(cx, w, true)?;
+                self.renew(cx, w, true)?;
             }
             None => {
+                self.raised.retain(|r| matches!(r.place, Place::Chrome(_)));
                 if let Some(b) = self.body.take() {
                     if swap {
                         self.retire(cx, b)?;
@@ -357,7 +645,7 @@ impl Page {
         }
         if swap {
             // Places have new numbers: no frame may stay on the place it had.
-            self.hover(cx, None)?;
+            self.hover(cx, w, None)?;
             self.focus(cx, w, None)?;
         }
         Ok(())
@@ -460,6 +748,9 @@ impl Page {
                 Drawn::Dot(col) => {
                     if live.dot.is_none() {
                         let f = Frame::new(cx.gfx, (self.size.w * 4.0, self.size.h * 2.0), 0.0, *col)?;
+                        if docked(cx) {
+                            f.ride(cx.lens)?;
+                        }
                         kids.InsertAtBottom(&f.visual)?;
                         live.dot = Some(f);
                     }
@@ -497,7 +788,11 @@ impl Page {
                     if fresh && s.magnify {
                         holder.SetCenterPoint(Vector3 { X: r.w / 2.0, Y: self.ground(cx, r.h), Z: 0.0 })?;
                         if cx.st.cfg.bar.magnify && !cx.motion.reduced {
-                            cx.lens.attach(&holder.cast()?, 92.0 * k, GROWTH)?;
+                            if docked(cx) {
+                                cx.lens.dock(&holder.cast()?, &l.visual.cast()?)?;
+                            } else {
+                                cx.lens.attach(&holder.cast()?, 92.0 * k, GROWTH)?;
+                            }
                         }
                     }
                     if self.held.as_deref() != Some(&s.key) {
@@ -538,7 +833,7 @@ impl Page {
 
     /// The side of a picture that is towards the edge of the screen.
     fn ground(&self, cx: &Cx, h: f32) -> f32 {
-        if cx.st.cfg.bar.edge == Edge::Bottom {
+        if cx.st.cfg.bar.edge != Edge::Top {
             h
         } else {
             0.0
@@ -547,8 +842,17 @@ impl Page {
     /// Let a picture feel what happened to it.
     pub fn poke(&self, cx: &Cx, key: &str, p: Poke) -> Result<()> {
         let Some((_, l)) = self.sprites.get(key).and_then(|l| l.pic.as_ref()) else { return Ok(()) };
-        let up = if cx.st.cfg.bar.edge == Edge::Bottom { cx.scale } else { -cx.scale };
+        let up = if cx.st.cfg.bar.edge != Edge::Top { cx.scale } else { -cx.scale };
         let v: Visual = l.visual.cast()?;
+        // In a dock an icon only gets darker under the finger, and bounces when its app is started.
+        if cx.st.cfg.bar.split() {
+            return match p {
+                Poke::Down => l.shade(true),
+                Poke::Up => l.shade(false),
+                Poke::Hop(high) if high >= LEAP && !cx.motion.reduced => play::bounce(&v, BOUNCE * up, bounce(cx.motion)),
+                _ => Ok(()),
+            };
+        }
         match p {
             _ if cx.motion.reduced => Ok(()),
             Poke::Down => scale(&v, None, 0.8, cx.motion.feedback(), Duration::ZERO),
@@ -561,7 +865,7 @@ impl Page {
     }
     /// The pictures come out one after another, starting at the pointer. `x` is where that is on the page.
     pub fn emerge(&self, cx: &Cx, x: f32, after: Duration) -> Result<()> {
-        let down = if cx.st.cfg.bar.edge == Edge::Bottom { 30.0 } else { -30.0 } * cx.scale;
+        let down = if cx.st.cfg.bar.edge != Edge::Top { 30.0 } else { -30.0 } * cx.scale;
         for l in self.sprites.values().filter(|l| l.sprite.magnify) {
             let Some((_, p)) = &l.pic else { continue };
             let far = (l.sprite.r.cx() - x).abs();
@@ -572,20 +876,27 @@ impl Page {
         }
         Ok(())
     }
-    /// The mark lies on its side while Start is open.
-    pub fn turn(&mut self, cx: &Cx, on: bool) -> Result<()> {
-        if std::mem::replace(&mut self.turned, on) == on {
-            return Ok(());
-        }
-        match self.sprites.values().find(|l| l.sprite.draw == Drawn::Mark).and_then(|l| l.pic.as_ref()) {
-            Some((_, l)) => go(&l.visual, h!("RotationAngleInDegrees"), None, if on { 90.0 } else { 0.0 }, cx.motion.panel(), Duration::ZERO),
-            None => Ok(()),
-        }
-    }
-
     /// A place gives way under the finger and lights up from there; `None` when it is let go.
     pub fn press(&mut self, cx: &Cx, p: Place, at: Option<(f32, f32)>) -> Result<()> {
         let k = cx.scale;
+        if let Some(c) = self.part(cx, p).and_then(|p| self.piece(p)) {
+            let Some((x, y)) = at else { return self.release(cx, p) };
+            if !cx.motion.reduced {
+                c.bend.to(Bend::grown(c.r, -SWELL * k), cx.motion.feedback())?;
+            }
+            let time = cx.motion.bloom();
+            let Some((r, q)) = self.spot(p).and_then(|s| Some((px(s.r, k), s.glow?))).filter(|_| !time.is_zero()) else { return Ok(()) };
+            let (dx, dy) = match (p, &self.body) {
+                (Place::Body(_), Some(b)) => (b.area.x, b.area.y - b.scroll),
+                _ => (0.0, 0.0),
+            };
+            let light = self.light.alpha((self.light.a * 3.2).min(0.5));
+            let v = play::bloom(cx.gfx, r.offset(-c.r.x, -c.r.y), q * k, ((x - dx) * k - c.r.x, (y - dy) * k - c.r.y), light, time)?;
+            c.host.Children()?.InsertAtTop(&v)?;
+            let gone = (c.host.clone(), v.cast()?, Instant::now() + time);
+            self.gone.push(gone);
+            return Ok(());
+        }
         let frame = match p {
             Place::Chrome(_) => self.hover.as_ref(),
             Place::Body(_) => self.body.as_ref().map(|b| &b.hover),
@@ -596,7 +907,7 @@ impl Page {
         }
         let time = cx.motion.bloom();
         let Some(((x, y), (r, q))) = at.zip(self.spot(p).and_then(|s| Some((s.r, s.glow?)))).filter(|_| !time.is_zero()) else { return Ok(()) };
-        let c = cx.st.pal.glow;
+        let c = self.light;
         let light = c.alpha((c.a * 3.2).min(0.5));
         // Above what is painted, below what moves.
         let (host, above, x, y): (_, Visual, _, _) = match (p, &self.body) {
@@ -667,10 +978,39 @@ impl Page {
         })
     }
 
-    pub fn hover(&mut self, cx: &Cx, p: Option<Place>) -> Result<()> {
+    pub fn hover(&mut self, cx: &Cx, w: &What, p: Option<Place>) -> Result<()> {
         let k = cx.scale;
-        let glow = p.and_then(|p| self.spot(p).and_then(|s| Some((p, s.r, s.glow?))));
         let (time, spring) = (cx.motion.content_in().mul_f32(0.6), cx.motion.feedback());
+        let to = p.and_then(|p| self.part(cx, p));
+        let was = std::mem::replace(&mut self.under, to);
+        if let Some(c) = was.filter(|w| to != Some(*w)).and_then(|w| self.piece(w)) {
+            c.rest(cx)?;
+            c.light.hide(time)?;
+            let done = Instant::now() + c.bend.left(Instant::now());
+            if let Some(r) = self.raised.iter_mut().find(|r| was == Some(Part::Raised(r.place))) {
+                r.until = Some(done);
+            }
+        }
+        if let Some(Part::Raised(p)) = to {
+            self.raise(cx, w, p)?;
+        }
+        let mut p = p;
+        if let Some(c) = to.and_then(|t| self.piece(t)) {
+            if was != to {
+                c.swell(cx, cx.motion.swell())?;
+            }
+            match p.and_then(|p| self.spot(p)).and_then(|s| Some((px(s.r, k), s.glow?))) {
+                Some((r, q)) => c.light.go(r.offset(-c.r.x, -c.r.y), q * k, None, time)?,
+                None => c.light.hide(time)?,
+            }
+            // The page itself has nothing to light up.
+            p = None;
+        }
+        // Along the top there is one plate for all, which is not part of any page.
+        if matches!(w, What::Island(i) if cx.st.cfg.bar.split() && *i != Island::Apps) {
+            p = None;
+        }
+        let glow = p.and_then(|p| self.spot(p).and_then(|s| Some((p, s.r, s.glow?))));
         // Within a list the highlight slides, across the page it does not.
         let near = |f: &Frame, r: Rect| {
             spring.filter(|_| {
@@ -681,7 +1021,7 @@ impl Page {
         match glow {
             Some((Place::Chrome(_), r, q)) => {
                 if self.hover.is_none() {
-                    let f = Frame::new(cx.gfx, (self.size.w, self.size.h), 0.0, cx.st.pal.glow)?;
+                    let f = Frame::new(cx.gfx, (self.size.w, self.size.h), 0.0, self.light)?;
                     self.root.Children()?.InsertAbove(&f.visual, &self.chrome.visual)?;
                     self.hover = Some(f);
                 }
@@ -718,7 +1058,8 @@ impl Page {
         }
         let Some((p, r, q)) = p.and_then(|p| self.spot(p).map(|s| (p, s.r, s.glow.unwrap_or(10.0)))) else { return Ok(()) };
         let k = cx.scale;
-        let make = |w: f32, h: f32| Frame::new(cx.gfx, (w, h), (2.0 * k).round(), cx.st.pal.text);
+        let line = self.line;
+        let make = |w: f32, h: f32| Frame::new(cx.gfx, (w, h), (2.0 * k).round(), line);
         match p {
             Place::Chrome(_) => {
                 if self.focus.is_none() {
@@ -796,12 +1137,38 @@ impl Surface {
         if matches!(what, What::Menu(_)) {
             glass.over()?;
         }
+        if let What::Island(i) = what {
+            if cx.st.cfg.bar.split() && *i != Island::Apps {
+                // What is along the top stands on the wallpaper.
+                glass.plain(false)?;
+            }
+        }
         glass.style(style, &cx.st.pal)?;
         glass.set_anchor(anchor.0, anchor.1)?;
         let mut s = Surface { what: what.clone(), key: views::key(cx.st, what), swapped: false, page: Page::new(cx, &glass)?, glass, old: vec![], rect: r };
         s.glass.move_to(s.shape(cx, r), None)?;
         s.page.paint(cx, &s.glass, what, r, false)?;
+        s.divide(cx)?;
         Ok(s)
+    }
+    /// Can this be pulled? Buttons in Start only swell: something that is chosen looks torn out of its row.
+    pub fn soft(&self, p: Place) -> bool {
+        self.what != What::Start && self.page.soft(p)
+    }
+    pub fn pull(&self, cx: &Cx, p: Place, by: (f32, f32)) -> Result<()> {
+        if self.what == What::Start {
+            return Ok(());
+        }
+        self.page.pull(cx, p, by)
+    }
+    pub fn hover(&mut self, cx: &Cx, p: Option<Place>) -> Result<()> {
+        self.page.hover(cx, &self.what, p)
+    }
+    /// Give the page the pieces of glass it asks for.
+    fn divide(&mut self, cx: &Cx) -> Result<()> {
+        let list: Vec<_> = self.page.out.glass.iter().map(|(r, q)| (px(*r, cx.scale), q * cx.scale)).collect();
+        self.glass.split(&list, (self.page.size.w, self.page.size.h))?;
+        self.page.divide(cx, &self.glass)
     }
     fn shape(&self, cx: &Cx, r: Rect) -> Shape {
         Shape { rect: px(r, cx.scale), radius: views::radius(&self.what, r.h) * cx.scale }
@@ -842,8 +1209,10 @@ impl Surface {
                 for v in [&next.root, &next.above] {
                     fade(v, Some(0.0), 1.0, into, out.mul_f32(0.5))?;
                     // It opens up together with the glass.
-                    v.SetCenterPoint(Vector3 { X: next.size.w * ax, Y: next.size.h * ay, Z: 0.0 })?;
-                    zoom(v, Some(0.95), 1.0, into * 3)?;
+                    if next.out.glass.is_empty() {
+                        v.SetCenterPoint(Vector3 { X: next.size.w * ax, Y: next.size.h * ay, Z: 0.0 })?;
+                        zoom(v, Some(0.95), 1.0, into * 3)?;
+                    }
                 }
             }
             let was = std::mem::replace(&mut self.page, next);
@@ -853,6 +1222,7 @@ impl Surface {
             self.page.paint(cx, &self.glass, what, r, false)?;
         }
         self.rect = r;
+        self.divide(cx)?;
         self.glass.move_to(self.shape(cx, r), spring)
     }
     /// Colours or sizes changed: start over, without a transition.
@@ -867,7 +1237,7 @@ impl Surface {
             b.resume(cx, &self.what, old.scroll)?;
         }
         std::mem::replace(&mut self.page, next).remove(&self.glass);
-        Ok(())
+        self.divide(cx)
     }
     /// A point of the overlay as a point of the page, if it is on this glass.
     pub fn local(&self, x: f32, y: f32) -> Option<(f32, f32)> {

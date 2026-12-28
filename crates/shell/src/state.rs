@@ -33,6 +33,8 @@ pub enum What {
     Shot,
     /// A new version, and what is new in it.
     Update,
+    /// A notification that has just come.
+    Toast,
     Switcher,
     Quick(Quick),
     Widget(Island),
@@ -63,6 +65,9 @@ pub enum Menu {
     StartApp(String),
     /// Asks first: many uninstallers do not.
     Uninstall(String),
+    Bin,
+    /// Asks first: what is in it is gone for good.
+    EmptyBin,
     File(String),
     Bar,
     Power,
@@ -89,6 +94,17 @@ pub enum Page {
 }
 impl Page {
     pub const ALL: [Page; 11] = [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+}
+
+/// What an app is for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AppSort {
+    Social,
+    Creative,
+    Work,
+    Games,
+    Tools,
+    Other,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -165,6 +181,10 @@ pub enum Act {
     StartPin(String, bool),
     Uninstall(String),
     HideApp(String),
+    /// It was not used, as far as the bar is concerned.
+    ForgetApp(String),
+    Bin,
+    EmptyBin,
     ChooseIcon(String),
     ResetIcon(String),
     CloseApp(String),
@@ -179,6 +199,7 @@ pub enum Act {
     TimerPause,
     TimerStop,
     Tab(Tab),
+    Apps(Option<AppSort>),
     /// Copy it and put it where the user was writing.
     Paste(u64),
     StashCopy(u64),
@@ -194,6 +215,8 @@ pub enum Act {
     /// Show a thread of T3 Code.
     Agent(String),
     NoteDismiss(u32),
+    /// One of its buttons.
+    NotePress(u32, usize),
     NotesClear,
     CopyCode,
     Day(Date),
@@ -335,7 +358,6 @@ pub enum Pill {
     /// Agents that wait or work, when there is nothing else to tell.
     Agents,
     Volume,
-    Toast,
     Shot,
     Code,
     Timer,
@@ -349,6 +371,8 @@ pub struct State {
     pub cfg: Config,
     pub look: os::util::SystemLook,
     pub pal: Palette,
+    /// The glass bends what is behind it: that is wished for, and the helper works.
+    pub refracts: bool,
     /// Taken from the wallpaper.
     pub accent: Color,
     /// Local time in seconds.
@@ -412,10 +436,16 @@ pub struct State {
     pub wallpaper: Option<Rc<Bitmap>>,
     pub wallpapers: Vec<String>,
     pub recent: Vec<(String, String)>,
+    /// Apps, the one opened last first.
+    pub used: Vec<String>,
+    /// How many things are in the Recycle Bin.
+    pub bin: u64,
     pub timer: Option<Timer>,
 
     // The interface itself.
     pub tab: Tab,
+    /// The only apps Start lists; all of them without.
+    pub sort_of_app: Option<AppSort>,
     pub day: Date,
     pub month: bool,
     pub drafts: BTreeMap<Field, TextBox>,
@@ -432,6 +462,10 @@ pub struct State {
     pub monitor: isize,
     /// The main one of the screens with a bar.
     pub main: isize,
+    /// The screen that shows notifications; every one if 0.
+    pub toast_at: isize,
+    /// It came without a banner of Windows, so only some of its buttons work.
+    pub toast_only: bool,
     pub claude_ready: bool,
     pub autostart: bool,
 }
@@ -442,6 +476,7 @@ impl State {
         let now = os::util::local_now();
         State {
             pal: Palette::new(true, accent, cfg.look.tint),
+            refracts: false,
             cfg,
             look,
             accent,
@@ -497,8 +532,11 @@ impl State {
             wallpaper: None,
             wallpapers: vec![],
             recent: vec![],
+            used: vec![],
+            bin: 0,
             timer: None,
             tab: Tab::Stash,
+            sort_of_app: None,
             day: Date::of(now),
             month: false,
             drafts: Default::default(),
@@ -512,6 +550,8 @@ impl State {
             switch: vec![],
             monitor: 0,
             main: 0,
+            toast_at: 0,
+            toast_only: false,
             claude_ready: false,
             autostart: false,
         }
@@ -527,8 +567,16 @@ impl State {
             Clock::H12 => false,
         }
     }
+    /// The colours for a piece of the interface. What is on the bar along the top has only the wallpaper under it.
+    pub fn colors(&self, i: Option<Island>) -> Palette {
+        if self.cfg.bar.split() && i.is_some_and(|i| i != Island::Apps) {
+            self.pal.bare(self.wallpaper.as_ref().is_some_and(|w| bright_top(w.w, &w.bgra)))
+        } else {
+            self.pal
+        }
+    }
     pub fn clock(&self, minutes: i64) -> String {
-        smooth_core::date::clock(minutes, self.h24())
+        smooth_core::i18n::clock(minutes, self.h24())
     }
     pub fn draft(&self, f: Field) -> &str {
         self.drafts.get(&f).map_or("", |t| t.text.as_str())
@@ -591,17 +639,22 @@ impl State {
             own
         }
     }
+    /// The notification a screen shows: it is only on one of them.
+    pub fn toast_on(&self, monitor: isize) -> Option<&Toast> {
+        self.toast.as_ref().filter(|t| t.until > Instant::now() && (self.toast_at == 0 || self.toast_at == monitor))
+    }
+    /// The buttons of a notification that can be pressed, with their places among all of them.
+    pub fn toast_buttons<'a>(&self, n: &'a os::notify::Note) -> Vec<(usize, &'a smooth_core::toast::Button)> {
+        use smooth_core::toast::Does;
+        n.buttons.iter().enumerate().filter(|(_, b)| !self.toast_only || matches!(b.does, Does::Link(_) | Does::Dismiss)).collect()
+    }
     pub fn pill(&self) -> Pill {
         let now = Instant::now();
-        let toast = self.toast.as_ref().map(|t| t.until).filter(|t| *t > now);
         let shot = self.shot.map(|s| s.until).filter(|t| *t > now);
         if self.volume_until.is_some_and(|t| t > now) {
             Pill::Volume
-        } else if shot.is_some() && shot > toast {
-            // Of these two whichever came last.
+        } else if shot.is_some() {
             Pill::Shot
-        } else if toast.is_some() {
-            Pill::Toast
         } else if self.code.as_ref().is_some_and(|c| c.until > now) {
             Pill::Code
         } else if self.timer.is_some() {
@@ -661,9 +714,24 @@ impl State {
     }
 }
 
+/// Whether white is hard to read along the top of a picture.
+fn bright_top(w: u32, bgra: &[u8]) -> bool {
+    let rows = (bgra.len() / 4 / w.max(1) as usize).div_ceil(30);
+    let px = bgra.chunks_exact(4).take(rows * w as usize);
+    let n = px.len().max(1) as f32;
+    px.map(|p| 0.114 * p[0] as f32 + 0.587 * p[1] as f32 + 0.299 * p[2] as f32).sum::<f32>() / n > 170.0
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_top_of_the_wallpaper_decides() {
+        let picture = |top: u8, rest: u8| (0..60).flat_map(|y| [if y < 2 { top } else { rest }; 40]).collect::<Vec<u8>>();
+        assert!(bright_top(10, &picture(240, 0)));
+        assert!(!bright_top(10, &picture(30, 255)));
+        assert!(!bright_top(0, &[]));
+    }
     #[test]
     fn a_second_screen_shows_what_is_on_it() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
@@ -708,6 +776,20 @@ mod tests {
         assert_eq!(st.pill(), Pill::Next(d.at(15 * 60), "Dentist".into()));
         st.events = vec![Event { title: "Call".into(), place: String::new(), start: d.at(14 * 60 + 45), end: d.at(15 * 60), all_day: false }];
         assert_eq!(st.pill(), Pill::Next(d.at(14 * 60 + 45), "Call".into()));
+        // A notification is on one screen, and the pill goes on with what it had.
+        use smooth_platform::notify::Note;
+        let note = Note { id: 1, app: "Mail".into(), aumid: String::new(), title: "Hi".into(), body: String::new(), at: 0, face: None, link: None, buttons: vec![], stays: false };
+        st.toast = Some(Toast { note, until: Instant::now() + std::time::Duration::from_secs(60), to: To::Sender });
+        assert_eq!([7, 8].map(|m| st.toast_on(m).is_some()), [true, true]);
+        st.toast_at = 7;
+        assert_eq!([7, 8].map(|m| st.toast_on(m).is_some()), [true, false]);
+        assert_eq!(st.pill(), Pill::Next(d.at(14 * 60 + 45), "Call".into()));
+        // Over a video only those that need no banner, and they keep their places.
+        use smooth_core::toast::{Button, Does};
+        let n = Note { buttons: [Does::Reply, Does::Press(0), Does::Dismiss].map(|does| Button { label: "x".into(), does }).into(), ..st.toast.clone().unwrap().note };
+        assert_eq!(st.toast_buttons(&n).len(), 3);
+        st.toast_only = true;
+        assert_eq!(st.toast_buttons(&n).iter().map(|b| b.0).collect::<Vec<_>>(), [2]);
         // One without a time is kept at midnight, and does not start then.
         st.now = d.at(23 * 60 + 30);
         st.own = vec![own("Birthday", d.add(1).at(0))];

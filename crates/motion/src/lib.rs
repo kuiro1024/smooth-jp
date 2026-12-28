@@ -183,6 +183,10 @@ impl Motion {
     pub fn follow(&self) -> Option<Spring> {
         self.spring(22.0, 0.82)
     }
+    /// The icons of a dock swell when the pointer comes to it: quickly, and without any swing.
+    pub fn lens(&self) -> Option<Spring> {
+        self.spring(26.0, 1.0)
+    }
     pub fn content_in(&self) -> Duration {
         self.time(150.0)
     }
@@ -197,6 +201,17 @@ impl Motion {
     pub fn emerge(&self, near: f32) -> Option<Spring> {
         self.spring(23.0 + 4.0 * near, 0.78 - 0.24 * near)
     }
+    /// A dock lifted over the edge as a whole: unhurried, and it settles softly.
+    pub fn rise(&self) -> Option<Spring> {
+        self.spring(15.0, 0.9)
+    }
+    pub fn lower(&self) -> Option<Spring> {
+        self.spring(17.0, 1.0)
+    }
+    /// By then it is out of sight.
+    pub fn lowered(&self) -> Duration {
+        self.time(420.0)
+    }
     /// Going back over it.
     pub fn sink(&self) -> Option<Spring> {
         self.spring(24.0, 1.0)
@@ -208,6 +223,18 @@ impl Motion {
     /// Something small that was let go, or has just appeared.
     pub fn bounce(&self) -> Option<Spring> {
         self.spring(25.0, 0.42)
+    }
+    /// Something swells under the pointer, or shrinks again.
+    pub fn swell(&self) -> Option<Spring> {
+        self.spring(19.0, 0.5)
+    }
+    /// Something soft is let go.
+    pub fn wobble(&self) -> Option<Spring> {
+        self.spring(17.0, 0.3)
+    }
+    /// One of many that fly to their places. `near` ones, up to 1, are the first.
+    pub fn burst(&self, near: f32) -> Option<Spring> {
+        self.spring(27.0 + 7.0 * near.clamp(0.0, 1.0), 0.72)
     }
     /// What hangs on the pointer swings back.
     pub fn swing(&self) -> Option<Spring> {

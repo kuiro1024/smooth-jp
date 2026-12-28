@@ -3,7 +3,7 @@ use super::bar::{greeting, music_color};
 use crate::state::*;
 use crate::ui::*;
 use smooth_compose::Align;
-use smooth_core::date::{clock, countdown, minutes};
+use smooth_core::date::{countdown, minutes};
 use smooth_core::i18n::{capital, long_date, tr, weekday_short};
 use smooth_core::stash::StashKind;
 use smooth_core::{rect, Rect};
@@ -120,7 +120,8 @@ pub fn draw(ui: &mut Ui) {
             }
         } else {
             let extra = if on == Tab::Todo { 0.0 } else { 34.0 };
-            ui.out.body = Some((list, rows as f32 * row_height(on) + extra));
+            let more = if on == Tab::Notes { st.notes.iter().filter(|n| links(n).next().is_some()).count() as f32 * LINKS } else { 0.0 };
+            ui.out.body = Some((list, rows as f32 * row_height(on) + more + extra));
         }
     }
     if h.calendar {
@@ -261,6 +262,12 @@ fn rows(st: &State, t: Tab) -> usize {
         Tab::Notes => st.notes.len(),
     }
 }
+/// The buttons of a notification that work for as long as it is there. The others are gone with the banner.
+fn links(n: &smooth_platform::notify::Note) -> impl Iterator<Item = (usize, &smooth_core::toast::Button)> {
+    n.buttons.iter().enumerate().filter(|(_, b)| matches!(b.does, smooth_core::toast::Does::Link(_)))
+}
+/// The room for them.
+const LINKS: f32 = 36.0;
 fn row_height(t: Tab) -> f32 {
     match t {
         Tab::Stash => 46.0,
@@ -334,9 +341,15 @@ pub fn body(ui: &mut Ui) {
         }
         Tab::Notes => {
             for n in &st.notes {
+                let links: Vec<_> = links(n).collect();
                 let mut r = a.cut_top(h);
-                let hit = rect(r.x, r.y + 1.0, r.w, h - 2.0);
+                let more = if links.is_empty() { rect(r.x, r.bottom(), r.w, 0.0) } else { a.cut_top(LINKS) };
+                let hit = rect(r.x, r.y + 1.0, r.w, h + more.h - 2.0);
                 ui.spot(hit, &format!("{}: {}. {}", n.app, n.title, n.body), 12.0, Act::NoteOpen(n.id));
+                let row = rect(more.x + 52.0, more.y, more.w - 60.0, 28.0).columns(links.len().max(1), 8.0);
+                for ((i, b), r) in links.into_iter().zip(row) {
+                    ui.button(r, None, super::bar::button_label(b), Kind::Normal, Act::NotePress(n.id, i));
+                }
                 r.cut_left(8.0);
                 ui.sender(n, r.cut_left(34.0).center(32.0, 32.0));
                 r.cut_left(10.0);
@@ -411,7 +424,7 @@ fn calendar(ui: &mut Ui, mut a: Rect) {
         let past = if all_day { st.day < today } else { *end.max(start) < st.now };
         ui.p.fill(rect(r.x + 7.0, r.y + 8.0, 3.0, r.h - 16.0), 1.5, if past { c.faint } else { c.accent });
         r.cut_left(18.0);
-        let when = if all_day { tr("All day").to_string() } else { clock(minutes(*start), st.h24()) };
+        let when = if all_day { tr("All day").to_string() } else { st.clock(minutes(*start)) };
         ui.text(&when, r.cut_left(62.0), 12.5, 600, c.dim);
         if let Some(k) = own {
             ui.icon_button(r.cut_right(32.0).center(26.0, 26.0), g::CLOSE, tr("Delete"), Act::EventDelete(*k));

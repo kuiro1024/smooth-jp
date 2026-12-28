@@ -1,0 +1,10 @@
+[look]
+glass = "refract"
+style = "calm"
+
+[bar]
+edge = "both"
+order = ["pill", "tray", "apps", "status", "ai"]
+floating_panels = true
+hide = "covered"
+icon_size = 24.0

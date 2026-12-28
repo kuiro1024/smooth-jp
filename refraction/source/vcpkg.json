@@ -1,0 +1,8 @@
+{
+  "dependencies": [
+    "wil",
+    "knsoft-slimdetours",
+    "libspng",
+    "nlohmann-json"
+  ]
+}

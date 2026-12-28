@@ -174,6 +174,36 @@ impl Layer {
             Ok(())
         }
     }
+    /// Another view of a part of what is painted, in pixels. It shows whatever is painted later, too.
+    pub fn part(&self, r: smooth_shapes::Rect) -> Result<SpriteVisual> {
+        let c = &self.gfx.compositor;
+        let (v, b) = (c.CreateSpriteVisual()?, c.CreateSurfaceBrush()?);
+        if let Some(s) = &*self.surface.borrow() {
+            b.SetSurface(s)?;
+        }
+        b.SetStretch(CompositionStretch::None)?;
+        b.SetHorizontalAlignmentRatio(0.0)?;
+        b.SetVerticalAlignmentRatio(0.0)?;
+        b.SetOffset(Vector2 { X: -r.x, Y: -r.y })?;
+        v.SetSize(Vector2 { X: r.w, Y: r.h })?;
+        v.SetBrush(&b)?;
+        Ok(v)
+    }
+    /// Darken what is painted, but not what is around it, or stop that.
+    pub fn shade(&self, on: bool) -> Result<()> {
+        let kids = self.visual.Children()?;
+        kids.RemoveAll()?;
+        if on {
+            let c = &self.gfx.compositor;
+            let (v, b) = (c.CreateSpriteVisual()?, c.CreateMaskBrush()?);
+            b.SetSource(&c.CreateColorBrushWithColor(windows::UI::Color { A: 120, R: 0, G: 0, B: 0 })?)?;
+            b.SetMask(&self.brush)?;
+            v.SetBrush(&b)?;
+            v.SetSize(self.visual.Size()?)?;
+            kids.InsertAtTop(&v)?;
+        }
+        Ok(())
+    }
     /// Pixels that scale with the visual, for things that get magnified.
     pub fn stretch(&self) -> Result<()> {
         self.brush.SetStretch(CompositionStretch::Fill)

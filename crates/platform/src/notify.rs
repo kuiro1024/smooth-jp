@@ -2,7 +2,7 @@
 use crate::sqlite::Db;
 use crate::Post;
 use smooth_core::looks::Looks;
-use smooth_core::toast::{face, lines, link, Face};
+use smooth_core::toast::{buttons, face, lines, link, stays, Button, Face};
 use std::collections::HashSet;
 use std::ffi::CStr;
 use std::fs::File;
@@ -25,6 +25,9 @@ pub struct Note {
     pub face: Option<Face>,
     /// Where a click leads, when the notification says so itself.
     pub link: Option<String>,
+    pub buttons: Vec<Button>,
+    /// Until somebody does something about it.
+    pub stays: bool,
 }
 #[derive(Clone, Debug, PartialEq)]
 pub enum Event {
@@ -57,6 +60,17 @@ fn stamp() -> Option<(Stamp, Option<Stamp>)> {
     Some((of(db.clone())?, of(db.with_extension("db-wal"))))
 }
 
+/// Which notifications there are. Windows can be asked for that too, but it takes many seconds when there are a few dozen.
+fn listed() -> Option<Vec<u32>> {
+    const ALL: &CStr = c"SELECT Id FROM Notification WHERE Type = 'toast' AND (COALESCE(ExpiryTime, 0) = 0 OR ExpiryTime > ?1)";
+    let since_1970 = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).ok()?.as_secs() as i64;
+    let rows = Db::open(&database()?)?.rows(ALL, (since_1970 + 11_644_473_600) * 10_000_000)?;
+    rows.iter().map(|r| r.first()?.parse().ok()).collect()
+}
+/// The same from Windows, slowly.
+fn official(l: &UserNotificationListener) -> Option<Vec<UserNotification>> {
+    Some(l.GetNotificationsAsync(NotificationKinds::Toast).and_then(|a| a.join()).ok()?.into_iter().collect())
+}
 /// Read them from the list that Windows itself keeps. The official way to the words of a notification brings
 /// some builds of Windows 11 down, along with whoever asked, as soon as there are three of them. It also leaves
 /// out the pictures. `None` when the list cannot be read or looks different than expected. `known` are those
@@ -78,6 +92,8 @@ fn read(ids: &[u32], known: &[Note]) -> Option<Vec<Note>> {
             at: at.parse::<i64>().unwrap_or(0) / 10_000_000 - 11_644_473_600,
             face: face(&xml),
             link: link(&xml),
+            buttons: buttons(&xml),
+            stays: stays(&xml),
         });
     }
     Some(out)
@@ -105,6 +121,8 @@ fn ask(n: &UserNotification) -> Result<Note> {
         at: n.CreationTime()?.UniversalTime / 10_000_000 - 11_644_473_600,
         face: None,
         link: None,
+        buttons: vec![],
+        stays: false,
     })
 }
 
@@ -119,6 +137,13 @@ fn still_gone(gone: &mut HashSet<u32>, present: &[u32], cleared: bool) {
     // Once Windows forgets one, so do we, so a later notification may reuse its id.
     gone.retain(|id| present.contains(id));
 }
+
+/// How long to rest between two looks, and between those that follow a sign that something has come: the list of
+/// Windows is sometimes busy, or not written yet.
+const REST: Duration = Duration::from_millis(1500);
+const SOON: Duration = Duration::from_millis(150);
+/// So many tries before what cannot be read is left out.
+const TRIES: u32 = 30;
 
 pub fn start(post: Post<Event>) -> Sender<Cmd> {
     let (tx, rx) = channel();
@@ -137,10 +162,11 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
         // Still to be done, if the look right after it fails.
         let (mut cleared, mut forced) = (false, false);
         let mut looks = Looks::default();
+        let mut quick = 0u32;
         loop {
             // The change event only works for packaged apps, so look every now and then. Every notification
             // there is costs several calls into another process, so ask first whether anything was written.
-            match rx.recv_timeout(Duration::from_millis(1500)) {
+            match rx.recv_timeout(if late > 0 || quick > 0 { SOON } else { REST }) {
                 Ok(Cmd::Remove(id)) => {
                     let _ = l.RemoveNotification(id);
                     gone.insert(id);
@@ -152,7 +178,11 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
                     (cleared, forced) = (true, true);
                     looks.again();
                 }
-                Ok(Cmd::Look) => looks.again(),
+                Ok(Cmd::Look) => (quick = 6, looks.again()).1,
+                Err(RecvTimeoutError::Timeout) if quick > 0 => {
+                    quick -= 1;
+                    looks.again();
+                }
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(_) => break,
             }
@@ -164,11 +194,18 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
                 looks.again();
                 continue;
             }
-            let Ok(list) = l.GetNotificationsAsync(NotificationKinds::Toast).and_then(|a| a.join()) else {
+            let ids: Option<Vec<u32>> = match listed() {
+                None if late < TRIES => {
+                    late += 1;
+                    None
+                }
+                None => official(&l).map(|v| v.iter().filter_map(|n| n.Id().ok()).collect()),
+                ids => ids,
+            };
+            let Some(ids) = ids else {
                 looks.again();
                 continue;
             };
-            let ids: Vec<u32> = (&list).into_iter().filter_map(|n| n.Id().ok()).collect();
             still_gone(&mut gone, &ids, cleared);
             cleared = false;
             if !forced && seen.is_some() && ids.len() == looked.len() && ids.iter().all(|i| looked.contains(i)) {
@@ -176,15 +213,15 @@ pub fn start(post: Post<Event>) -> Sender<Cmd> {
             }
             let mut now = match read(&ids, &last) {
                 Some(v) => v,
-                None if late < 5 => {
+                None if late < TRIES => {
                     late += 1;
                     looks.again();
                     continue;
                 }
-                None => list.into_iter().filter_map(|n| ask(&n).ok()).collect(),
+                None => official(&l).unwrap_or_default().iter().filter_map(|n| ask(n).ok()).collect(),
             };
             // One that is not written down yet is there the next time. If it never is, that is that.
-            late = if now.len() < ids.len() && late < 5 { late + 1 } else { 0 };
+            late = if now.len() < ids.len() && late < TRIES { late + 1 } else { 0 };
             looked = if late == 0 {
                 ids
             } else {

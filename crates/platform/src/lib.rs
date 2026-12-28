@@ -5,7 +5,10 @@
 pub mod agents;
 pub mod apps;
 pub mod audio;
+pub mod banner;
+pub mod bin;
 pub mod clipboard;
+pub mod corners;
 pub mod files;
 pub mod image;
 pub mod keys;
@@ -15,6 +18,7 @@ pub mod notify;
 pub mod power;
 pub mod privacy;
 pub mod sqlite;
+pub mod refract;
 pub mod stats;
 pub mod taskbar;
 pub mod tray;

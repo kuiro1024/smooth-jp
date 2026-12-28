@@ -1,6 +1,8 @@
 //! Ranking for Start and Alt+Tab: accent-blind, forgiving, and fast enough to run on every key.
 
+/// Also blind to wide letters and to the two ways of writing kana: `せってい` is `セッテイ`.
 pub fn fold(c: char) -> char {
+    let c = crate::quickadd::narrow_char(c);
     match c.to_lowercase().next().unwrap_or(c) {
         'ą' | 'á' | 'à' | 'â' | 'ä' | 'ã' | 'å' | 'ă' => 'a',
         'ć' | 'ç' | 'č' => 'c',
@@ -16,6 +18,7 @@ pub fn fold(c: char) -> char {
         'ú' | 'ù' | 'û' | 'ü' | 'ů' | 'ű' => 'u',
         'ź' | 'ż' | 'ž' => 'z',
         'ý' | 'ÿ' => 'y',
+        c @ 'ぁ'..='ゖ' => char::from_u32(c as u32 + 0x60).unwrap_or(c),
         c => c,
     }
 }
@@ -83,12 +86,12 @@ fn word_score(q: &[char], low: &[char], start: &dyn Fn(usize) -> bool) -> Option
 
 /// `yt lofi` and friends. Returns the label and the address.
 pub fn shortcut(query: &str) -> Option<(&'static str, String)> {
-    let (key, rest) = query.trim().split_once(' ')?;
+    let (key, rest) = query.trim().split_once(char::is_whitespace)?;
     let rest = rest.trim();
     if rest.is_empty() {
         return None;
     }
-    let (name, base) = match key.to_lowercase().as_str() {
+    let (name, base) = match key.chars().map(fold).collect::<String>().as_str() {
         "yt" => ("YouTube", "https://www.youtube.com/results?search_query="),
         "gh" => ("GitHub", "https://github.com/search?q="),
         "wiki" | "w" => ("Wikipedia", "https://en.wikipedia.org/w/index.php?search="),
@@ -97,7 +100,9 @@ pub fn shortcut(query: &str) -> Option<(&'static str, String)> {
         "crates" => ("crates.io", "https://crates.io/search?q="),
         _ => return None,
     };
-    Some((name, format!("{base}{}", encode(rest))))
+    // The encyclopedia in the language of the interface; `zh-cn` and `zh-tw` share one.
+    let lang = crate::i18n::language_code().split('-').next().unwrap_or("en");
+    Some((name, format!("{}{}", base.replace("//en.", &format!("//{lang}.")), encode(rest))))
 }
 
 pub fn encode(s: &str) -> String {
@@ -116,7 +121,7 @@ pub fn as_url(q: &str) -> Option<String> {
     let host = q.split(['/', '?', '#']).next()?;
     let (host, port) = host.split_once(':').unwrap_or((host, "443"));
     let tld = host.rsplit('.').next()?.to_ascii_lowercase();
-    let known = ["com", "org", "net", "io", "dev", "pl", "eu", "de", "uk", "app", "ai", "gg", "tv", "me", "co", "gov", "edu", "xyz", "rs"];
+    let known = ["com", "org", "net", "io", "dev", "pl", "eu", "de", "uk", "app", "ai", "gg", "tv", "me", "co", "gov", "edu", "xyz", "rs", "jp"];
     (host.contains('.') && !host.starts_with('.') && !host.contains('@') && port.parse::<u16>().is_ok() && known.contains(&tld.as_str())).then(|| format!("https://{q}"))
 }
 
@@ -147,6 +152,15 @@ mod tests {
             assert!(score(typed, name).is_some(), "{typed}");
             assert_eq!(score(typed, name), score(name, name), "{typed}");
         }
+    }
+    #[test]
+    fn kana_and_wide_letters() {
+        for (typed, name) in [("めもちょう", "メモチョウ"), ("ぺいんと", "ペイント"), ("ｓｔｅａｍ", "Steam"), ("えくすぷろーらー", "エクスプローラー")] {
+            assert_eq!(score(typed, name), score(name, name), "{typed}");
+        }
+        assert_eq!(score("せってい", "ペイント"), None);
+        assert_eq!(shortcut("ｙｔ　猫").unwrap().1, "https://www.youtube.com/results?search_query=%E7%8C%AB");
+        assert_eq!(as_url("example.co.jp").as_deref(), Some("https://example.co.jp"));
     }
     #[test]
     fn urls_and_shortcuts() {

@@ -246,13 +246,15 @@ fn read(say: Say, text: &str, today: Date, page: Date) -> Option<Entry> {
 }
 
 /// The wide letters and signs of a Chinese or Japanese keyboard as ordinary ones.
-fn narrow(text: &str) -> String {
-    let one = |c: char| match c {
+pub fn narrow(text: &str) -> String {
+    text.chars().map(narrow_char).collect()
+}
+pub fn narrow_char(c: char) -> char {
+    match c {
         '\u{ff01}'..='\u{ff5e}' => char::from_u32(c as u32 - 0xfee0).unwrap_or(c),
         '\u{3000}' => ' ',
         c => c,
-    };
-    text.chars().map(one).collect()
+    }
 }
 /// `timer 25`, `minutnik 1h 30m`, `10分タイマー` → seconds. The word may be of any language, nothing else is written like this.
 pub fn timer(text: &str) -> Option<i64> {

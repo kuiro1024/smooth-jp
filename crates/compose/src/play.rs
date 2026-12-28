@@ -1,8 +1,8 @@
 //! What makes the bar feel alive: coming out from under the pointer, icons that give way and hop,
 //! light spreading from a click. All of it runs in the compositor. Sizes are physical pixels.
-use crate::glass::{fade, go, scale, single, span, ui_color, Glass};
+use crate::glass::{fade, go, put, scale, single, SIDES, span, ui_color, Glass};
 use crate::{Bitmap, Gfx, Painter};
-use smooth_motion::Spring;
+use smooth_motion::{Animated, Spring};
 use smooth_shapes::color::Color;
 use smooth_shapes::Rect;
 use std::cell::Cell;
@@ -20,12 +20,19 @@ pub struct Away {
     pub scale: f32,
 }
 
+/// A spring that comes in is as good as there.
+const ARRIVES: Duration = Duration::from_millis(450);
+
 /// Takes a piece of glass over the edge of the screen and back. What the glass does by itself
 /// happens inside, so neither has to know about the other.
 pub struct Carrier {
     pub visual: ContainerVisual,
     /// From when on nothing of it can be seen.
     gone: Cell<Option<Instant>>,
+    /// How far down it is as a whole, the same way the compositor moves it.
+    down: Cell<Animated>,
+    /// On its way in some other manner until then.
+    busy: Cell<Option<Instant>>,
 }
 
 impl Carrier {
@@ -33,7 +40,25 @@ impl Carrier {
         let visual = gfx.compositor.CreateContainerVisual()?;
         visual.Children()?.InsertAtTop(&glass.root)?;
         glass.rest(&visual.cast()?)?;
-        Ok(Carrier { visual, gone: Cell::new(None) })
+        Ok(Carrier { visual, gone: Cell::new(None), down: Cell::new(Animated::new(0.0)), busy: Cell::new(None) })
+    }
+    fn sink_to(&self, from: Option<f32>, to: f32, on: Option<Spring>) {
+        let mut a = self.down.get();
+        if let Some(f) = from {
+            a.set(f);
+        }
+        a.go(Instant::now(), to, on);
+        self.down.set(a);
+    }
+    /// How far below its place it is, and whether that changes. `None` while it is out of sight or fades.
+    pub fn below(&self, now: Instant) -> Option<(f32, bool)> {
+        let out = self.gone.get().is_some_and(|t| now >= t) || self.busy.get().is_some_and(|t| now < t);
+        let a = self.down.get();
+        (!out).then(|| (a.value(now), !a.settled(now)))
+    }
+    /// When it has come in, if it is on its way.
+    pub fn busy_until(&self, now: Instant) -> Option<Instant> {
+        self.busy.get().filter(|t| *t > now)
     }
     /// Out of sight, at once.
     pub fn stow(&self) -> Result<()> {
@@ -45,14 +70,33 @@ impl Carrier {
         let hidden = self.gone.take().is_some_and(|t| Instant::now() >= t);
         let start = |v| hidden.then_some(v);
         let after = if hidden { after } else { Duration::ZERO };
+        self.sink_to(None, 0.0, None);
+        self.busy.set(Some(Instant::now() + after + time + ARRIVES));
         go(&self.visual, h!("Offset.X"), start(from.x), 0.0, on, after)?;
         go(&self.visual, h!("Offset.Y"), start(from.y), 0.0, on, after)?;
         scale(&self.visual, start(from.scale), 1.0, on, after)?;
         fade(&self.visual, start(0.0), 1.0, time, after)
     }
+    /// Come up from over the edge as a whole, solid all the way. If it is still going down, it turns around.
+    pub fn rise(&self, down: f32, on: Option<Spring>) -> Result<()> {
+        let hidden = self.gone.take().is_some_and(|t| Instant::now() >= t);
+        put(&self.visual, h!("Offset.X"), 0.0)?;
+        SIDES.iter().try_for_each(|n| put(&self.visual, n, 1.0))?;
+        fade(&self.visual, None, 1.0, Duration::ZERO, Duration::ZERO)?;
+        self.busy.set(None);
+        self.sink_to(hidden.then_some(down), 0.0, on);
+        go(&self.visual, h!("Offset.Y"), hidden.then_some(down), 0.0, on, Duration::ZERO)
+    }
+    /// Go back down over the edge, and be gone after `time`.
+    pub fn lower(&self, down: f32, on: Option<Spring>, time: Duration) -> Result<()> {
+        self.gone.set(Some(Instant::now() + time));
+        self.sink_to(None, down, on);
+        go(&self.visual, h!("Offset.Y"), None, down, on, Duration::ZERO)
+    }
     /// Go there and disappear.
     pub fn leave(&self, to: Away, on: Option<Spring>, after: Duration, time: Duration) -> Result<()> {
         self.gone.set(Some(Instant::now() + after + time));
+        self.busy.set(self.gone.get());
         go(&self.visual, h!("Offset.X"), None, to.x, on, after)?;
         go(&self.visual, h!("Offset.Y"), None, to.y, on, after)?;
         scale(&self.visual, None, to.scale, on, after)?;
@@ -80,6 +124,21 @@ pub fn hop(v: &Visual, up: f32, time: Duration) -> Result<()> {
     move_through(h!("Offset.Y"), &[(0.08, 0.0, &fall), (0.36, -up, &rise), (0.64, 0.0, &fall), (0.80, -up * 0.16, &rise), (1.0, 0.0, &fall)])?;
     move_through(h!("Scale.X"), &[(0.08, 1.08, &fall), (0.24, 0.95, &rise), (0.60, 0.98, &fall), (0.70, 1.10, &rise), (1.0, 1.0, &rise)])?;
     move_through(h!("Scale.Y"), &[(0.08, 0.88, &fall), (0.24, 1.07, &rise), (0.60, 1.02, &fall), (0.70, 0.88, &rise), (1.0, 1.0, &rise)])
+}
+/// Up and down again like a ball, `up` pixels high and without any give.
+pub fn bounce(v: &Visual, up: f32, time: Duration) -> Result<()> {
+    if time.is_zero() {
+        return Ok(());
+    }
+    let c = v.Compositor()?;
+    let third = 1.0 / 3.0;
+    let rise = c.CreateCubicBezierEasingFunction(Vector2 { X: third, Y: 2.0 * third }, Vector2 { X: 2.0 * third, Y: 1.0 })?;
+    let fall = c.CreateCubicBezierEasingFunction(Vector2 { X: third, Y: 0.0 }, Vector2 { X: 2.0 * third, Y: third })?;
+    let a = c.CreateScalarKeyFrameAnimation()?;
+    a.InsertKeyFrameWithEasingFunction(0.5, -up, &rise)?;
+    a.InsertKeyFrameWithEasingFunction(1.0, 0.0, &fall)?;
+    a.SetDuration(span(time))?;
+    v.StartAnimation(h!("Offset.Y"), &a)
 }
 /// Sink by about `down` pixels and come back up: what it stands for went away.
 pub fn dip(v: &Visual, down: f32, on: Option<Spring>) -> Result<()> {
@@ -224,30 +283,4 @@ fn shine(v: &SpriteVisual, keys: &[(f32, f32)], time: Duration) -> Result<()> {
     keys.iter().try_for_each(|(t, k)| a.InsertKeyFrame(*t, *k))?;
     a.SetDuration(span(time))?;
     v.StartAnimation(h!("Opacity"), &a)
-}
-
-/// A glow on the edge of the screen where the pointer touches it.
-pub struct Touch {
-    pub visual: SpriteVisual,
-    size: (f32, f32),
-}
-impl Touch {
-    pub fn new(gfx: &Gfx, size: (f32, f32), col: Color) -> Result<Touch> {
-        let c = &gfx.compositor;
-        let visual = c.CreateSpriteVisual()?;
-        visual.SetSize(Vector2 { X: size.0, Y: size.1 })?;
-        visual.SetCenterPoint(Vector3 { X: size.0 / 2.0, Y: size.1 / 2.0, Z: 0.0 })?;
-        visual.SetBrush(&light(c, col)?)?;
-        visual.SetOpacity(0.0)?;
-        Ok(Touch { visual, size })
-    }
-    /// Light up around a point and go out again.
-    pub fn at(&self, x: f32, y: f32, time: Duration) -> Result<()> {
-        if time.is_zero() {
-            return Ok(());
-        }
-        self.visual.SetOffset(Vector3 { X: x - self.size.0 / 2.0, Y: y - self.size.1 / 2.0, Z: 0.0 })?;
-        shine(&self.visual, &[(0.0, 0.0), (0.16, 1.0), (1.0, 0.0)], time)?;
-        crate::glass::zoom(&self.visual, Some(0.35), 1.0, time)
-    }
 }

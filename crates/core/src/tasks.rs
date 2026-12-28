@@ -32,6 +32,46 @@ pub fn arrange(order: &mut Vec<String>, pins: &[String], windows: &[(isize, Stri
     order.iter().filter(|id| !hidden.contains(id)).map(|id| Task { id: id.clone(), windows: windows.iter().filter(|w| w.1 == *id).map(|w| w.0).collect(), pinned: pins.contains(id) }).collect()
 }
 
+/// How many apps that were used last stay on the bar.
+pub const RECENT: usize = 3;
+
+/// Notes which apps were opened, newest first. `first`: nothing was known before, so all that is open only looks new.
+/// Says whether anything changed.
+pub fn note_used(used: &mut Vec<String>, before: &[Task], now: &[Task], first: bool) -> bool {
+    let was = used.clone();
+    for t in now.iter().rev().filter(|t| !t.windows.is_empty()) {
+        // Installers unpack themselves there and are gone afterwards.
+        if t.id.to_lowercase().contains("\\temp\\") {
+            continue;
+        }
+        let new = !first && !before.iter().any(|b| b.id == t.id && !b.windows.is_empty());
+        if new || !used.contains(&t.id) {
+            used.retain(|u| *u != t.id);
+            used.insert(0, t.id.clone());
+        }
+    }
+    used.truncate(24);
+    *used != was
+}
+
+/// The pins, and after them the apps used last. All that are open are there, and closed ones as long as there are
+/// fewer than [`RECENT`]. `shown`: whether an app that is closed may be there.
+pub fn with_recent(tasks: Vec<Task>, used: &[String], pins: &[String], shown: impl Fn(&str) -> bool) -> Vec<Task> {
+    let (mut all, mut rest): (Vec<Task>, Vec<Task>) = tasks.into_iter().partition(|t| t.pinned);
+    let closed = used.iter().filter(|u| !pins.contains(u) && !rest.iter().any(|t| t.id == **u) && shown(u));
+    let closed: Vec<Task> = closed.take(RECENT.saturating_sub(rest.len())).map(|u| Task { id: u.clone(), ..Default::default() }).collect();
+    rest.extend(closed);
+    rest.sort_by_key(|t| used.iter().position(|u| *u == t.id).unwrap_or(usize::MAX));
+    all.extend(rest);
+    all
+}
+
+/// Where the line between the pins and the others goes, if both are there.
+pub fn divide(tasks: &[Task]) -> Option<usize> {
+    let n = tasks.iter().take_while(|t| t.pinned).count();
+    (n > 0 && n < tasks.len() && tasks[n..].iter().all(|t| !t.pinned)).then_some(n)
+}
+
 /// Apps that had no window and have one now.
 pub fn opened<'a>(before: &'a [Task], now: &'a [Task]) -> impl Iterator<Item = &'a Task> {
     now.iter().filter(|t| !t.windows.is_empty() && !before.iter().any(|b| b.id == t.id && !b.windows.is_empty()))
@@ -45,8 +85,9 @@ pub fn to_show(windows: &[isize], active: isize) -> Option<isize> {
 
 /// What is left of `tasks` for a screen that shows only its own windows. `pins`: whether pinned apps stay without one.
 pub fn only(tasks: &[Task], pins: bool, here: impl Fn(isize) -> bool) -> Vec<Task> {
-    let own = tasks.iter().map(|t| Task { id: t.id.clone(), windows: t.windows.iter().copied().filter(|w| here(*w)).collect(), pinned: t.pinned });
-    own.filter(|t| !t.windows.is_empty() || pins && t.pinned).collect()
+    let own = tasks.iter().filter(|t| !t.windows.is_empty() || pins).map(|t| (t.windows.is_empty(), t)).map(|(closed, t)| (closed, Task { id: t.id.clone(), windows: t.windows.iter().copied().filter(|w| here(*w)).collect(), pinned: t.pinned }));
+    // What was used last stays where the pins stay, but not what is open elsewhere.
+    own.filter(|(closed, t)| !t.windows.is_empty() || pins && (t.pinned || *closed)).map(|t| t.1).collect()
 }
 
 /// Pins first and in their order, then the rest as it was. For when the pins become known after the open windows.
@@ -215,6 +256,28 @@ mod tests {
         let t = arrange(&mut o, &s(&["a", "c", "b"]), &w[..2], &[]);
         assert_eq!(ids(&t), "xacb");
         assert_eq!(ids(&arrange(&mut o, &s(&["a"]), &w, &s(&["x"]))), "aby");
+    }
+    #[test]
+    fn apps_used_last_follow_the_pins() {
+        let t = |id: &str, w: &[isize], pinned| Task { id: id.into(), windows: w.to_vec(), pinned };
+        let mut used = s(&["x", "a", "y"]);
+        let open = [t("a", &[1], true), t("z", &[2], false), t("x", &[3], false)];
+        assert!(note_used(&mut used, &[], &open, true));
+        assert_eq!(used, s(&["z", "x", "a", "y"]), "after a start the order stays, and only what is missing comes in");
+        assert!(!note_used(&mut used, &open, &open, false));
+        assert!(note_used(&mut used, &open[..2], &open, false));
+        assert_eq!(used, s(&["x", "z", "a", "y"]), "opened just now");
+        assert!(!note_used(&mut used, &[], &[t(r"C:\Users\me\AppData\Local\Temp\setup.exe", &[5], false)], false));
+        let pins = s(&["a", "b", "hidden"]);
+        let tasks = |open: &[&str]| [t("a", &[1], true), t("b", &[], true)].into_iter().chain(open.iter().map(|o| t(o, &[9], false))).collect::<Vec<_>>();
+        let used = s(&["hidden", "x", "z", "gone", "a", "y", "w"]);
+        let shown = |i: &str| i != "gone";
+        assert_eq!(ids(&with_recent(tasks(&[]), &used, &pins, shown)), "abxzy");
+        assert_eq!(ids(&with_recent(tasks(&["w"]), &used, &pins, shown)), "abxzw", "an open one takes the place of an older one");
+        let many = with_recent(tasks(&["w", "y", "z", "q"]), &used, &pins, shown);
+        assert_eq!((ids(&many).as_str(), divide(&many)), ("abzywq", Some(2)), "everything open is there");
+        assert_eq!((divide(&many[..2]), divide(&many[2..]), divide(&[])), (None, None, None));
+        assert_eq!(ids(&only(&with_recent(tasks(&["w"]), &used, &pins, shown), true, |_| false)), "abxz", "not what is open elsewhere");
     }
     #[test]
     fn a_screen_with_only_its_own_windows() {

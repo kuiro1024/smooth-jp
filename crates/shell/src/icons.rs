@@ -9,6 +9,10 @@ pub static SIZE: AtomicI32 = AtomicI32::new(64);
 /// Pictures that came with notifications.
 pub const FACE: &str = "face:";
 
+/// The Recycle Bin.
+pub const BIN: &str = "bin:";
+pub const BIN_FULL: &str = "bin:full";
+
 /// Pictures to look at closely: only a few of them are kept.
 pub const BIG: &str = "big:";
 
@@ -25,6 +29,9 @@ pub fn load(key: &str, window: Option<isize>) -> Option<Pixels> {
     }
     if let Some(p) = key.strip_prefix(FACE) {
         return image::load(p, 128).ok();
+    }
+    if key == BIN || key == BIN_FULL {
+        return smooth_platform::bin::icon(key == BIN_FULL, SIZE.load(Relaxed));
     }
     if key.starts_with("tray:") || key.is_empty() {
         return None;
