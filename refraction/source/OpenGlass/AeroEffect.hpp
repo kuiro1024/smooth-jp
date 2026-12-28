@@ -20,6 +20,7 @@ namespace OpenGlass
 		bool text{ false };	// Smooth: white text lies on it
 		bool frost{ false };	// Smooth: blurred until only the colours are left
 		bool lens{ false };	// Smooth: clear, and the edge mirrors what lies below
+		float deep{ 0.f };	// Smooth: a dock, whose edge bends that many times as far. 0 for ordinary glass
 		// Smooth: glass in pieces, all in one window
 		std::array<SmoothGlass::Piece, SmoothGlass::MostPieces> pieces{};
 		unsigned pieceCount{ 0 };

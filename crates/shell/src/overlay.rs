@@ -5,7 +5,7 @@ use crate::layout;
 use crate::state::*;
 use crate::surface::{px, Cx, Place, Surface};
 use crate::ui::{Ctx, Spot};
-use crate::views;
+use crate::views::{self, topic};
 use crate::win;
 use smooth_compose::halo::Halo;
 use smooth_compose::lens::Lens;
@@ -226,6 +226,9 @@ pub struct Overlay {
     hide_at: Option<Instant>,
 }
 
+/// The name of an icon in a dock is above the largest that gets.
+const DOCK_NAME: f32 = 22.0;
+
 impl Overlay {
     pub fn new(gfx: &Rc<Gfx>, st: &State, m: &Monitor) -> Result<Overlay> {
         let (show, input) = win::pair(m.x, m.y, m.w, m.h)?;
@@ -389,6 +392,9 @@ impl Overlay {
 
     /// Bring everything on this screen in line with the state.
     pub fn refresh(&mut self, st: &State, motion: Motion, shown: &Shown, dirty: u32) -> Result<()> {
+        if dirty == topic::TIP && self.name(st, motion, shown)? {
+            return Ok(());
+        }
         let sh = self.gfx.shared.clone();
         let mine = |p: &Option<Panel>| p.clone().filter(|p| p.monitor == self.m.id);
         let (panel, menu, tip) = (mine(&shown.panel), mine(&shown.menu), mine(&shown.picker).or_else(|| mine(&shown.tip)));
@@ -495,8 +501,7 @@ impl Overlay {
                 What::Toast => layout::toast(st, cx.ctx, s),
                 What::Menu(_) => layout::at(st, cx.ctx, p.from.x, p.from.y, s),
                 // Magnified apps reach above the bar.
-                // Above the largest an icon gets.
-                What::Tip(_) if dock.is_some_and(|a| a.contains(p.from.cx(), p.from.cy())) => layout::above(st, cx.ctx, p.from, s, 22.0),
+                What::Tip(_) if dock.is_some_and(|a| a.contains(p.from.cx(), p.from.cy())) => layout::above(st, cx.ctx, p.from, s, DOCK_NAME),
                 What::Tip(_) => layout::above(st, cx.ctx, p.from, s, if apps.is_some_and(|a| a.contains(p.from.cx(), p.from.cy())) { 19.0 } else { 9.0 }),
                 w if st.cfg.bar.floats() && panel_owner(w).is_some() => layout::popover(st, cx.ctx, p.from, s),
                 _ => layout::above(st, cx.ctx, p.from, s, 10.0),
@@ -556,6 +561,34 @@ impl Overlay {
         self.mask(st);
         self.blur(st, motion, hazes(st, panel.as_ref()));
         Ok(())
+    }
+    /// From one icon of the dock to the next only the name above it changes. To go through everything for that takes
+    /// longer than a frame, just while the icons are moving. `false`: it is not that simple.
+    fn name(&mut self, st: &State, motion: Motion, shown: &Shown) -> Result<bool> {
+        let docked = |p: &Panel, a: Rect| matches!(p.what, What::Tip(_)) && a.contains(p.from.cx(), p.from.cy());
+        let mine = |p: &Option<Panel>| p.clone().filter(|p| p.monitor == self.m.id);
+        let (picker, tip) = (mine(&shown.picker), mine(&shown.tip));
+        if picker.is_none() && tip.is_none() && self.tip.is_none() {
+            return Ok(true);
+        }
+        let Some(dock) = self.island(Island::Apps).filter(|_| st.cfg.bar.split() && st.cfg.bar.magnify && !motion.reduced) else { return Ok(false) };
+        if picker.is_some() || tip.as_ref().is_some_and(|p| !docked(p, dock)) || self.tip.as_ref().is_some_and(|s| !matches!(s.what, What::Tip(_))) {
+            return Ok(false);
+        }
+        if let Some(s) = self.tip.take() {
+            s.glass.pop_out(if tip.is_some() { Duration::ZERO } else { motion.popover().mul_f32(0.8) })?;
+            self.leaving.push((s, None, None));
+        }
+        let Some(p) = tip else { return Ok(true) };
+        let sh = self.gfx.shared.clone();
+        let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
+        let r = layout::above(st, self.ctx, p.from, views::size(st, &sh, self.ctx, &p.what), DOCK_NAME);
+        let s = Surface::new(&cx, &self.style, (self.m.w as f32, self.m.h as f32), &p.what, r, (0.5, 1.0))?;
+        self.panels.Children()?.InsertAtTop(&s.glass.root)?;
+        s.glass.pop_in((p.from.cx() * self.scale, r.bottom() * self.scale), Duration::ZERO)?;
+        self.lens.at(&s.glass.root.cast()?, (p.from.cx() - dock.x) * self.scale)?;
+        self.tip = Some(s);
+        Ok(true)
     }
     /// Take what is behind us out of focus, or bring it back.
     fn blur(&mut self, st: &State, motion: Motion, to: Behind) {
@@ -839,15 +872,15 @@ impl Overlay {
     /// The pointer is over the apps, at `x` in units of the interface, or no longer there.
     pub fn magnify(&mut self, st: &State, x: Option<f32>, motion: Motion) {
         if let Some(x) = x {
-            self.lens_to(x);
+            self.lens_to(x, motion);
         }
         let on = x.is_some() && st.cfg.bar.magnify && !motion.reduced;
-        let _ = self.lens.strength(on as u8 as f32, motion.lens());
+        let _ = self.lens.strength(on as u8 as f32, motion.magnify());
         self.mask(st);
     }
-    pub fn lens_to(&self, x: f32) {
+    pub fn lens_to(&self, x: f32, motion: Motion) {
         let r = self.island(Island::Apps).unwrap_or_default();
-        let _ = self.lens.follow((x - r.x) * self.scale, (r.w * self.scale).round());
+        let _ = self.lens.follow((x - r.x) * self.scale, (r.w * self.scale).round(), motion.track());
     }
 
     pub fn levels(&self, v: &[f32; 5], time: Duration) {
@@ -1122,7 +1155,7 @@ impl Overlay {
             moves |= s.glass.room().is_some() && self.lens.busy(now);
             moves |= sinks || passing || s.glass.wobbles(now) || !s.glass.settled(now);
             // The dock holds nothing but icons, and needs no help to be read.
-            let (tint, on) = if split && slot == Slot::Bar(Island::Apps) { (0.0, Ground::default()) } else { self.ground(&s.what) };
+            let (tint, on) = if split && slot == Slot::Bar(Island::Apps) { (0.0, Ground { deep: true, ..Default::default() }) } else { self.ground(&s.what) };
             under = behind(&mut mine, s, at, dy, on, &self.m, self.beneath, under);
             // What fades in as a whole has its glass from the start.
             let _ = s.glass.clear(true, tint, Duration::from_millis(if mine.fresh() && !passing { 120 } else { 0 }));

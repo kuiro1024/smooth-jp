@@ -511,8 +511,9 @@ D2D1_VECTOR_4F GlassKernel::ReadPillWave(unsigned slot)
 	if (s.kind == PillWave::None) return {};
 	return { static_cast<float>(s.kind), s.phase, s.anchorX, s.topPad };
 }
-float GlassKernel::ReadPillRadius(unsigned slot, float& opacity, bool& text, bool& frost, bool& lens)
+float GlassKernel::ReadPillRadius(unsigned slot, float& opacity, bool& text, bool& frost, bool& lens, float& deep)
 {
+	deep = 0.f;
 	opacity = 1.f;
 	text = false;
 	frost = false;
@@ -525,6 +526,7 @@ float GlassKernel::ReadPillRadius(unsigned slot, float& opacity, bool& text, boo
 	text = packed >> 24 & 1u;
 	frost = packed >> 25 & 1u;
 	lens = packed >> 26 & 1u;
+	deep = packed >> 27 & 1u ? SmoothGlass::Deep : 0.f;
 	opacity = 1.f - static_cast<float>(packed >> 16 & 0xFFu) / 255.f;
 	return radius ? static_cast<float>(std::min(radius - 1u, 16000u)) / 16.f : -1.f;
 }
@@ -861,7 +863,7 @@ void GlassKernel::Update(GlassEngine::UpdateType type)
 		fg.pillRadius = std::clamp(fgValue(L"FluidGlassPillRadius", 1000.f), 0.f, 1000.f);
 		fg.profile = std::min(GlassEngine::GetDwordFromRegistry(L"FluidGlassProfile", 0), 20ul);
 		fg.clarity = std::clamp(fgValue(L"FluidGlassClarity", 1.f), 0.f, 1.f);
-		fg.softness = std::clamp(fgValue(L"FluidGlassSoftness", 2.5f), 0.f, 20.f);
+		fg.softness = std::clamp(fgValue(L"FluidGlassSoftness", 1.6f), 0.f, 20.f);
 		fg.clearLight = GlassEngine::GetDwordFromRegistry(L"FluidGlassClearLight", 0) != 0;
 		fg.lightTint = std::clamp(fgValue(L"FluidGlassLightTint", 0.9f), 0.f, 0.9f);
 		fg.grain = std::clamp(fgValue(L"FluidGlassGrain", 0.f), 0.f, 1.f);

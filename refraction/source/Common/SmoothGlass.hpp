@@ -11,6 +11,8 @@ namespace OpenGlass::SmoothGlass
 	// The bit after those: white text lies on it, so what is very bright behind is held back.
 	// And the next: frosted, what is behind is blurred until only its colours are left.
 	// And the next: a lens. It lies above what is written, which stays sharp in the middle and is mirrored in the edge.
+	// And the next: a dock. Nothing is written on it, so its edge bends what is behind Deep times as far.
+	inline constexpr float Deep = 2.1f;
 	inline constexpr wchar_t RadiusProperty[] = L"Smooth.Refraction.Radius";
 	// How many pieces of glass there are in the window. Without it the window itself is the glass.
 	inline constexpr wchar_t PiecesProperty[] = L"Smooth.Refraction.Pieces";

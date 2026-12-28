@@ -8,7 +8,7 @@ use crate::glass::{drive, put};
 use smooth_motion::{Animated, Spring};
 use std::cell::{Cell, RefCell};
 use std::f32::consts::PI;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 use windows::core::*;
 use windows::UI::Composition::*;
 
@@ -18,12 +18,11 @@ pub const PEAK: f32 = 1.7;
 /// One per screen.
 pub struct Lens {
     props: CompositionPropertySet,
-    x: Cell<f32>,
+    x: RefCell<Animated>,
     /// How wide the dock is while nothing is magnified.
     w: Cell<f32>,
     /// How far it reaches in a dock.
     r: Cell<f32>,
-    moved: Cell<Option<Instant>>,
     k: RefCell<Animated>,
 }
 
@@ -43,7 +42,7 @@ impl Lens {
         for (n, v) in [(h!("x"), 0.0), (h!("k"), 0.0), (h!("w"), 0.0), (h!("r"), reach)] {
             props.InsertScalar(n, v)?;
         }
-        Ok(Lens { props, x: Cell::new(0.0), w: Cell::new(0.0), r: Cell::new(reach), moved: Cell::new(None), k: RefCell::new(Animated::new(0.0)) })
+        Ok(Lens { props, x: RefCell::new(Animated::new(0.0)), w: Cell::new(0.0), r: Cell::new(reach), k: RefCell::new(Animated::new(0.0)) })
     }
     fn formula(&self, v: &impl Interface, name: &HSTRING, e: &str, of: Option<&CompositionObject>) -> Result<()> {
         let v: CompositionObject = v.cast()?;
@@ -84,7 +83,7 @@ impl Lens {
     }
     pub(crate) fn sides(&self, now: Instant) -> (f32, f32) {
         let k = self.k.borrow().value(now);
-        let (x, r) = (self.x.get(), self.r.get());
+        let (x, r) = (self.x.borrow().value(now), self.r.get());
         (k * shove(x.max(0.0), r), k * shove((self.w.get() - x).max(0.0), r))
     }
     /// The most there can be on one side.
@@ -97,16 +96,18 @@ impl Lens {
         }
         Ok(())
     }
-    /// The pointer is at `x` on a dock `w` wide.
-    pub fn follow(&self, x: f32, w: f32) -> Result<()> {
+    /// The pointer is at `x` on a dock `w` wide. Reports of the pointer do not come in step with the frames, and from a
+    /// distance only now and then, so the lens glides to each. While nothing is magnified it is there at once.
+    pub fn follow(&self, x: f32, w: f32, on: Option<Spring>) -> Result<()> {
         if self.w.replace(w) != w {
             put(&self.props, h!("w"), w)?;
         }
-        if self.x.replace(x) != x {
-            self.moved.set(Some(Instant::now()));
-            self.props.InsertScalar(h!("x"), x)?;
+        if self.x.borrow().target() == x {
+            return Ok(());
         }
-        Ok(())
+        let now = Instant::now();
+        let on = on.filter(|_| self.k.borrow().value(now) > 0.02);
+        drive(&self.props.Compositor()?, &self.props, h!("x"), &mut self.x.borrow_mut(), x, on, now)
     }
     /// 1 while the pointer is over the bar, 0 otherwise.
     pub fn strength(&self, k: f32, on: Option<Spring>) -> Result<()> {
@@ -120,7 +121,7 @@ impl Lens {
     }
     /// Does it change anything at the moment?
     pub fn busy(&self, now: Instant) -> bool {
-        !self.k.borrow().settled(now) || self.on() && self.moved.get().is_some_and(|t| now < t + Duration::from_millis(60))
+        !self.k.borrow().settled(now) || self.on() && !self.x.borrow().settled(now)
     }
 }
 

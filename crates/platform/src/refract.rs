@@ -10,7 +10,7 @@ use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::DataExchange::GlobalAddAtomW;
-use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_SYSTEM32};
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 // The helper has the same names in Common/SmoothGlass.hpp.
@@ -40,7 +40,20 @@ pub fn period() -> std::time::Duration {
     std::time::Duration::from_secs_f32(1.0 / if (20.0..=1000.0).contains(&hz) { hz } else { 60.0 })
 }
 /// Wait until the compositor has shown a frame.
+///
+/// The clock of the compositor comes with every frame. `DwmFlush` misses one now and then, which shows as a jerk.
+/// The clock is not in Windows 10, so it is looked up.
 pub fn frame() {
+    type Clock = unsafe extern "system" fn(u32, *const HANDLE, u32) -> u32;
+    static CLOCK: OnceLock<Option<Clock>> = OnceLock::new();
+    let clock = CLOCK.get_or_init(|| unsafe {
+        let dcomp = LoadLibraryExW(w!("dcomp.dll"), None, LOAD_LIBRARY_SEARCH_SYSTEM32).ok()?;
+        GetProcAddress(dcomp, s!("DCompositionWaitForCompositorClock")).map(|f| std::mem::transmute::<unsafe extern "system" fn() -> isize, Clock>(f))
+    });
+    // 0: a frame has begun. Anything else may have come back at once, and must not make the loop spin.
+    if clock.is_some_and(|wait| unsafe { wait(0, std::ptr::null(), 50) } == 0) {
+        return;
+    }
     let _ = unsafe { DwmFlush() };
 }
 
@@ -79,7 +92,7 @@ fn mark(h: HWND) -> bool {
 /// Sixteenths of a pixel, and never 0: that would be no property at all. Above it, how much of the glass is missing, and
 /// whether white text lies on it and whether it is frosted.
 fn packed(radius: f32, seen: f32, on: Ground) -> usize {
-    ((radius.clamp(0.0, 1000.0) * 16.0).round() as usize + 1) | (((1.0 - seen.clamp(0.0, 1.0)) * 255.0).round() as usize) << 16 | (on.text as usize) << 24 | (on.frost as usize) << 25 | (on.lens as usize) << 26
+    ((radius.clamp(0.0, 1000.0) * 16.0).round() as usize + 1) | (((1.0 - seen.clamp(0.0, 1.0)) * 255.0).round() as usize) << 16 | (on.text as usize) << 24 | (on.frost as usize) << 25 | (on.lens as usize) << 26 | (on.deep as usize) << 27
 }
 
 /// What the glass has to be for what lies on it: `text`, white text, which needs what is bright behind held back;
@@ -90,6 +103,8 @@ pub struct Ground {
     pub frost: bool,
     /// Above what is written: clear, and its edge mirrors that.
     pub lens: bool,
+    /// A dock: with nothing written on it, its edge may bend what is behind much further.
+    pub deep: bool,
 }
 
 /// One of several pieces of glass in the same pane, in pixels from its corner.
@@ -257,6 +272,7 @@ mod tests {
         }
         assert_eq!(packed(0.0, 1.0, Ground::default()), 1);
         assert_eq!(packed(0.0, 1.0, Ground { lens: true, ..Default::default() }), 1 << 26 | 1);
+        assert_eq!(packed(0.0, 1.0, Ground { deep: true, ..Default::default() }), 1 << 27 | 1);
         assert_eq!(packed(1000.0, 0.0, Ground { text: true, ..Default::default() }), 1 << 24 | 255 << 16 | 16001);
     }
     #[test]

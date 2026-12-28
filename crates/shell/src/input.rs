@@ -237,7 +237,7 @@ impl App {
         self.screens[n].plate(&self.st, self.motion, hit.map(|h| (h.1, h.2)), at, None);
         if hit == self.hover {
             if let (true, Some((x, _))) = (over_apps, at) {
-                self.screens[n].lens_to(x);
+                self.screens[n].lens_to(x, self.motion);
             }
             return;
         }
@@ -290,7 +290,7 @@ impl App {
         if let (true, false, None, Some((win, slot, Some(place))), Some((_, Some(tip)))) = (dock, self.soft, &self.shown.menu, hit, &spot) {
             if let Some((mon, r)) = self.index(win).and_then(|n| Some((self.screens[n].m.id, self.screens[n].spot(slot, place)?.1))) {
                 self.shown.tip = Some(Panel { what: What::Tip(tip.clone()), monitor: mon, from: r });
-                self.dirty |= topic::VIEW;
+                self.dirty |= topic::TIP;
             }
         }
         let rest = if calling { 1000 } else if dock { 750 } else { 450 };
@@ -323,7 +323,7 @@ impl App {
     fn hide_tip(&mut self) {
         self.cancel(Tick::Tip);
         if self.shown.tip.take().is_some() {
-            self.dirty |= topic::VIEW;
+            self.dirty |= topic::TIP;
         }
     }
     /// The pointer has rested on something long enough.
@@ -601,7 +601,7 @@ impl App {
         let Grab::App(id, _) = &self.grab else { return };
         let id = id.clone();
         let scale = self.screens[n].scale;
-        self.screens[n].lens_to(x);
+        self.screens[n].lens_to(x, self.motion);
         let _ = self.screens[n].with(&self.st, self.motion, Slot::Bar(Island::Apps), |_, s| {
             s.page.held = Some(id.clone());
             s.page.carry(&id, x - s.rect.x, scale)

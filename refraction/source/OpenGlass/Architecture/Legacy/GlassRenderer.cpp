@@ -145,7 +145,7 @@ namespace OpenGlass::GlassRenderer
 		params.light = reinterpreter.GetIsLight();
 		params.explorerClearPane = params.explorer ? GlassKernel::ReadExplorerPane(paneSlot) : D2D1_VECTOR_4F{};
 		params.pillWave = shellSlot ? GlassKernel::ReadPillWave(paneSlot) : D2D1_VECTOR_4F{};
-		params.pillRadius = params.pill && shellSlot ? GlassKernel::ReadPillRadius(paneSlot, params.opacity, params.text, params.frost, params.lens) : -1.f;
+		params.pillRadius = params.pill && shellSlot ? GlassKernel::ReadPillRadius(paneSlot, params.opacity, params.text, params.frost, params.lens, params.deep) : -1.f;
 		params.pieceCount = params.pill && shellSlot ? GlassKernel::ReadPieces(paneSlot, params.pieces) : 0u;
 		params.linearWhite = colorSpaceIsScRGB ? std::max(sdrBoost, 0.01f) : 0.f;
 		if (colorSpaceIsScRGB)

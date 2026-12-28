@@ -10,11 +10,15 @@
 // Both hold only the part around the glass: fgClearPane.xy is where that begins, .zw the last place in it, in uv.
 // fgTex.xy, fgFull.xy: uv per physical pixel of the two. fgFull.z: clarity, .w: radius of the remaining softness.
 // fgOptics.y: width of the band, .z: the furthest shift, both in logical pixels, .w: how much further it is in a corner.
+// fgOptics.x: below 0 for a dock, which bends that many times as far.
 // fgLook.x: how much further blue is bent than red, as a share of the shift, .y: saturation, .z: 1 below white text. fgRim.x: strength of the light, .y: how much of the glass is there. fgDpi.y: what white is on a screen in linear light, else 0.
 
 static const float SG_KEEP = 0.93f;
 static const float SG_FROST = 0.03f;
 static const int SG_TAPS = 24;
+// A straight side against the plain settings: how much further it bends, and over how much wider a band.
+static const float SG_SIDE = 1.5f;
+static const float SG_SIDE_BAND = 1.7f;
 // Shares of half the height: how wide the edge of a lens is, and how far in it looks, up and down and to the sides.
 static const float SG_LENS_BAND = 0.46f;
 static const float SG_LENS_TALL = 0.95f;
@@ -123,10 +127,13 @@ float4 SgGlass(float2 p)
 	corner = max(corner, near * near * 0.6f);
 	// Level where the band ends, steepest at the outline, like the shoulder of a polished pane. In a corner the shoulder
 	// is wider and bends more; that comes and goes gradually. Never so far that it comes near the centre of the turn.
-	float band = max(lerp(min(fgOptics.y * k, radius), radius, corner), 1.0f);
+	// Nothing is written on a dock, so its edge may show much more.
+	float deep = max(-fgOptics.x, 1.0f);
+	float room = deep > 1.0f ? min(halfSize.x, halfSize.y) * 0.92f : radius;
+	float band = max(lerp(min(fgOptics.y * k * SG_SIDE_BAND * (1.0f + 0.4f * (deep - 1.0f)), room), max(radius, room), corner), 1.0f);
 	float x = saturate(1.0f - depth / band);
-	float shift = fgOptics.z * k * lerp(1.0f, fgOptics.w, corner) * pow(x, lerp(3.0f, 2.4f, corner));
-	shift = min(shift, min(fgLimit.x, lerp(fgLimit.x, reach * 0.42f, corner)));
+	float shift = fgOptics.z * k * lerp(SG_SIDE, fgOptics.w, corner) * deep * pow(x, lerp(2.5f, 2.4f, corner));
+	shift = min(shift, min(fgLimit.x, lerp(fgLimit.x, reach * min(0.42f * deep, 0.6f), corner)));
 	// A lens over writing: from the outline inward the picture runs backwards at first, up to where it turns and stands
 	// still. So what is written shows once more in the edge, upside down and squeezed, and is left alone in the middle.
 	bool lens = fgLook.w < -0.5f;

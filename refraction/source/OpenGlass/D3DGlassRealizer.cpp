@@ -774,7 +774,7 @@ HRESULT CD3DGlassRealizer::Render(
 		// The settings are logical pixels. The shader takes the radius in physical ones.
 		const float cornerRadius = params.pill ? fg.pillRadius : (params.square && params.pillWave.x < 4.5f) ? 0.f : fg.radius;
 		cbPS.fgTex = { 1.f / static_cast<float>(roomWidth), 1.f / static_cast<float>(roomHeight), (params.pillRadius >= 0.f ? params.pillRadius : cornerRadius * monitorScale), optics ? 1.f : 0.f };
-		cbPS.fgOptics = { fg.ior, fg.bezel, fg.thickness, fg.scale };
+		cbPS.fgOptics = { params.deep > 0.f ? -params.deep : fg.ior, fg.bezel, fg.thickness, fg.scale };
 		// Negative readability tells the shader the text is dark, so it lightens dark backdrops instead.
 		cbPS.fgLook = { fg.chroma, fg.saturation, params.text ? 1.f : 0.f, params.lens ? -1.f : fg.gap };
 		cbPS.fgRim = { fg.rim, params.opacity, fg.lightDegrees * 3.14159265f / 180.f, static_cast<float>(fg.profile) };
@@ -1120,7 +1120,7 @@ float CD3DGlassRealizer::GetFluidGlassReach(float scale)
 	{
 		return 0.f;
 	}
-	float reach = std::ceil(std::min((fg.thickness + fg.gap) * fg.scale, 160.f));
+	float reach = std::ceil(std::min((fg.thickness + fg.gap) * fg.scale * SmoothGlass::Deep, 160.f));
 	// The textured profiles sample further than the bezel bends (Blur.Common.hlsli). Frosted blurs over a further 36 px
 	// beside its 3 px relief, a front bubble shows the backdrop up to 2.8 radii of 28 px away, and a kaleidoscope cell
 	// mirrors across its 78 px width. Cracked glass shows the backdrop up to 29 px off: a piece's own 8 px, a crack's

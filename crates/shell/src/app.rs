@@ -154,6 +154,8 @@ pub struct Run {
 
 /// How often to see whether the helper for bending glass works.
 const HELPER: Duration = Duration::from_secs(2);
+/// So long pictures wait for each other while something moves.
+const ICONS_WAIT: Duration = Duration::from_millis(120);
 
 pub struct App {
     pub gfx: Rc<Gfx>,
@@ -169,6 +171,8 @@ pub struct App {
     pub dirty: u32,
     /// Bending glass is on the move, and when we last looked whether its helper works.
     follows: bool,
+    /// Pictures have been waiting to be shown since then.
+    icons_since: Option<Instant>,
     helper_at: Instant,
     timers: Vec<(Tick, Instant)>,
     pub unsaved: Unsaved,
@@ -295,6 +299,7 @@ impl App {
             rx,
             host,
             follows: false,
+            icons_since: None,
             helper_at: Instant::now(),
             to,
             screens: vec![],
@@ -450,8 +455,20 @@ impl App {
     fn settle(&mut self) -> Option<Instant> {
         if self.dirty != 0 {
             self.aside();
-            let dirty = std::mem::take(&mut self.dirty);
-            self.refresh(dirty);
+            let mut dirty = std::mem::take(&mut self.dirty);
+            // Pictures come in one by one, and each means painting for longer than a frame lasts. While something
+            // moves they wait for each other. The loop goes round for every frame then, so they are not forgotten.
+            if dirty & topic::ICONS == 0 || !self.follows || dirty == topic::ALL {
+                self.icons_since = None;
+            } else if self.icons_since.get_or_insert_with(Instant::now).elapsed() < ICONS_WAIT {
+                dirty &= !topic::ICONS;
+                self.dirty = topic::ICONS;
+            } else {
+                self.icons_since = None;
+            }
+            if dirty != 0 {
+                self.refresh(dirty);
+            }
         }
         if self.wants_refraction() && self.helper_at.elapsed() >= HELPER {
             self.helper_at = Instant::now();
@@ -489,7 +506,7 @@ impl App {
             *next = [*next, t].into_iter().flatten().min();
         }
         self.follows = moves;
-        if moves {
+        if moves || self.icons_since.is_some() {
             // Once around the loop for each frame, by way of `GetMessageW`.
             win::nudge(self.host);
         }

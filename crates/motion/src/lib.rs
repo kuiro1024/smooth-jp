@@ -183,9 +183,17 @@ impl Motion {
     pub fn follow(&self) -> Option<Spring> {
         self.spring(22.0, 0.82)
     }
-    /// The icons of a dock swell when the pointer comes to it: quickly, and without any swing.
+    /// Light and glass at the pointer come and go: quickly, and without any swing.
     pub fn lens(&self) -> Option<Spring> {
         self.spring(26.0, 1.0)
+    }
+    /// The icons of a dock swell when the pointer comes to it, and sink back when it goes.
+    pub fn magnify(&self) -> Option<Spring> {
+        self.spring(17.0, 1.0)
+    }
+    /// What is magnified flows along with the pointer, a moment behind it and without its small jumps.
+    pub fn track(&self) -> Option<Spring> {
+        self.spring(60.0, 1.0)
     }
     pub fn content_in(&self) -> Duration {
         self.time(150.0)
@@ -203,14 +211,14 @@ impl Motion {
     }
     /// A dock lifted over the edge as a whole: unhurried, and it settles softly.
     pub fn rise(&self) -> Option<Spring> {
-        self.spring(15.0, 0.9)
+        self.spring(13.0, 0.9)
     }
     pub fn lower(&self) -> Option<Spring> {
-        self.spring(17.0, 1.0)
+        self.spring(14.0, 1.0)
     }
     /// By then it is out of sight.
     pub fn lowered(&self) -> Duration {
-        self.time(420.0)
+        self.time(500.0)
     }
     /// Going back over it.
     pub fn sink(&self) -> Option<Spring> {
