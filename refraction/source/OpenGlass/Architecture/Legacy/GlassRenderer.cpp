@@ -830,10 +830,8 @@ HRESULT GlassRenderer::MyCDrawingContext_DrawGeometry(
 					// original outline for the optics, including the transparent wave strip.
 					g_params.pillBounds = shapeWorldBounds;
 					GlassIntegrity::RememberDrawnPillGlass(
-						RectF::Transform2DBounds(
-							shapeWorldBounds,
-							drawingContext->GetDeviceTransform()->GetD3DMatrix()
-						)
+						// Smooth: on the target already. Turning it once more would lose it on every screen but the first.
+						shapeWorldBounds
 					);
 				}
 			}
@@ -906,6 +904,22 @@ void GlassRenderer::MyID2D1DeviceContext_FillGeometry(
 	This->GetTransform(&matrix);
 	This->SetPrimitiveBlend(D2D1_PRIMITIVE_BLEND_COPY);
 	This->SetAntialiasMode(D2D1_ANTIALIAS_MODE_ALIASED);
+	// Smooth: on a screen that stands on its side or its head, this is what turns the desktop onto the target.
+	const auto is = [](float value, float wanted) { return std::abs(value - wanted) < 1e-3f; };
+	const bool turned =
+		(is(matrix._11, 0.f) && is(matrix._22, 0.f) && is(std::abs(matrix._12), 1.f) && is(matrix._21, -matrix._12)) ||
+		(is(matrix._12, 0.f) && is(matrix._21, 0.f) && is(matrix._11, -1.f) && is(matrix._22, -1.f));
+	g_params.turn = turned ? D2D1_MATRIX_3X2_F{ std::round(matrix._11), std::round(matrix._12), std::round(matrix._21), std::round(matrix._22), 0.f, 0.f } : D2D1_MATRIX_3X2_F{ 1.f, 0.f, 0.f, 1.f, 0.f, 0.f };
+	g_params.middle.reset();
+	if (g_params.pill)
+	{
+		const auto& device = g_drawingContextNoRef->GetDeviceTransform()->GetD3DMatrix();
+		auto back = D2D1::Matrix3x2F(device._11, device._12, device._21, device._22, device._41, device._42);
+		if (back.Invert())
+		{
+			g_params.middle = back.TransformPoint({ (g_params.pillBounds.left + g_params.pillBounds.right) * 0.5f, (g_params.pillBounds.top + g_params.pillBounds.bottom) * 0.5f });
+		}
+	}
 	This->SetTransform(D2D1::IdentityMatrix());
 
 	bool ignoreLayer{ g_shapeIsRectangles };

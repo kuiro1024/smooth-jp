@@ -534,6 +534,23 @@ HRESULT CD3DGlassRealizer::Render(
 	Shared::GlassType type
 )
 {
+	// Smooth: everything is where it is on the target, except the glass the shader gets, which is turned upright.
+	const auto onTarget = [&](const D2D1_RECT_F& r)
+	{
+		const auto& m = params.turn;
+		const float x0 = r.left * m._11 + r.top * m._21 + m._31, y0 = r.left * m._12 + r.top * m._22 + m._32;
+		const float x1 = r.right * m._11 + r.bottom * m._21 + m._31, y1 = r.right * m._12 + r.bottom * m._22 + m._32;
+		return D2D1_RECT_F{ std::min(x0, x1), std::min(y0, y1), std::max(x0, x1), std::max(y0, y1) };
+	};
+	const auto upright = [&](const D2D1_RECT_F& r)
+	{
+		// The way back of a turn is its transpose.
+		const auto& m = params.turn;
+		const float l = r.left - m._31, t = r.top - m._32, e = r.right - m._31, b = r.bottom - m._32;
+		const float x0 = l * m._11 + t * m._12, y0 = l * m._21 + t * m._22, x1 = e * m._11 + b * m._12, y1 = e * m._21 + b * m._22;
+		return D2D1_RECT_F{ std::min(x0, x1), std::min(y0, y1), std::max(x0, x1), std::max(y0, y1) };
+	};
+	const D2D1_RECT_F uprightPill = upright(params.pillBounds);
 	BOOL hwProtectionEnabled = FALSE;
 	D3D11_TEXTURE2D_DESC backBufferDesc{};
 	RETURN_IF_FAILED(
@@ -600,9 +617,10 @@ HRESULT CD3DGlassRealizer::Render(
 		for (unsigned i = 0; i < params.pieceCount; ++i)
 		{
 			const auto& piece = params.pieces[i];
-			const float x = params.pillBounds.left + piece.x, y = params.pillBounds.top + piece.y, lean = std::abs(piece.s);
+			const float x = uprightPill.left + piece.x, y = uprightPill.top + piece.y, lean = std::abs(piece.s);
 			const float w = (piece.width * piece.w + piece.height * lean) * 0.5f + 1.f, h = (piece.height * piece.h + piece.width * lean) * 0.5f + 1.f;
-			all = { std::min(all.left, x - w), std::min(all.top, y - h), std::max(all.right, x + w), std::max(all.bottom, y + h) };
+			const auto box = onTarget({ x - w, y - h, x + w, y + h });
+			all = { std::min(all.left, box.left), std::min(all.top, box.top), std::max(all.right, box.right), std::max(all.bottom, box.bottom) };
 		}
 		looked = { std::max(looked.left, all.left), std::max(looked.top, all.top), std::min(looked.right, all.right), std::min(looked.bottom, all.bottom) };
 	}
@@ -735,7 +753,8 @@ HRESULT CD3DGlassRealizer::Render(
 	// beside it both show the glass at the size the settings give.
 	const bool drawingArea = drawingWorldBounds.right > drawingWorldBounds.left && drawingWorldBounds.bottom > drawingWorldBounds.top;
 	const D2D1_RECT_F& scaleArea = drawingArea ? drawingWorldBounds : geometryBounds;
-	const float monitorScale = Shared::GetMonitorScale((scaleArea.left + scaleArea.right) * 0.5f, (scaleArea.top + scaleArea.bottom) * 0.5f);
+	const auto middle = params.middle.value_or(D2D1_POINT_2F{ (scaleArea.left + scaleArea.right) * 0.5f, (scaleArea.top + scaleArea.bottom) * 0.5f });
+	const float monitorScale = Shared::GetMonitorScale(middle.x, middle.y);
 	// A tooltip or a small popup keeps plain glass (FluidGlassSettings::IsSmallGlass). The taskbar pill keeps its optics.
 	const bool optics = fg.enabled && (params.pill ||
 		!fg.IsSmallGlass(geometryBounds.right - geometryBounds.left, geometryBounds.bottom - geometryBounds.top, monitorScale));
@@ -747,7 +766,7 @@ HRESULT CD3DGlassRealizer::Render(
 	{
 		// The convolution uses xyz; its spare w lanes keep the shader buffer layout stable.
 		cbPS.conv[0].w = params.explorer && Shared::g_explorerGlint ? 1.f : 0.f;
-		const auto opticalBounds = PillGeometry::OpticalBounds(params.pill, params.pillBounds, geometryBounds);
+		const auto opticalBounds = PillGeometry::OpticalBounds(params.pill, uprightPill, upright(geometryBounds));
 		cbPS.fgRect = { opticalBounds.left, opticalBounds.top, opticalBounds.right, opticalBounds.bottom };
 		// Pass 2 samples the quarter-width buffer: u advances by 0.25 / quarterWidth per back-buffer pixel.
 		// A pill takes its own corner radius; by default more than any glass can hold, which the shader clamps to half the height.
@@ -769,6 +788,8 @@ HRESULT CD3DGlassRealizer::Render(
 		// Realistic glass: 0 off, otherwise 2 minus its share of the green, so 1 is all of the green (as before) and 2 none.
 		cbPS.fgDpi = { monitorScale, params.linearWhite, std::cos(lightAngle), std::sin(lightAngle) };
 		cbPS.fgBend = {};
+		cbPS.fgTurn = { params.turn._11, params.turn._12, params.turn._21, params.turn._22 };
+		cbPS.fgMove = { params.turn._31, params.turn._32, 0.f, 0.f };
 	}
 	if (memcmp(&m_cbPS, &cbPS, sizeof(cbPS)) != 0)
 	{
@@ -1063,11 +1084,11 @@ HRESULT CD3DGlassRealizer::Render(
 	for (unsigned i = 0; i < params.pieceCount; ++i)
 	{
 		const auto& piece = params.pieces[i];
-		const float x = params.pillBounds.left + piece.x, y = params.pillBounds.top + piece.y;
+		const float x = uprightPill.left + piece.x, y = uprightPill.top + piece.y;
 		const float lean = std::abs(piece.s);
 		const float w = (piece.width * piece.w + piece.height * lean) * 0.5f + 1.f;
 		const float h = (piece.height * piece.h + piece.width * lean) * 0.5f + 1.f;
-		const D3D11_RECT box = ToScissorRect(D2D1::RectF(x - w, y - h, x + w, y + h), static_cast<LONG>(backBufferDesc.Width), static_cast<LONG>(backBufferDesc.Height));
+		const D3D11_RECT box = ToScissorRect(onTarget({ x - w, y - h, x + w, y + h }), static_cast<LONG>(backBufferDesc.Width), static_cast<LONG>(backBufferDesc.Height));
 		const D3D11_RECT cut{ std::max(box.left, clipRect.left), std::max(box.top, clipRect.top), std::min(box.right, clipRect.right), std::min(box.bottom, clipRect.bottom) };
 		if (cut.left >= cut.right || cut.top >= cut.bottom)
 		{

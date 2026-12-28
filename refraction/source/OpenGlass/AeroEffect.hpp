@@ -23,6 +23,11 @@ namespace OpenGlass
 		// Smooth: glass in pieces, all in one window
 		std::array<SmoothGlass::Piece, SmoothGlass::MostPieces> pieces{};
 		unsigned pieceCount{ 0 };
+		// Smooth: how the desktop is turned on the target. A screen that stands on its side has a target that does not, and
+		// all bounds here are on the target, but the pieces are told as they lie in their upright window.
+		D2D1_MATRIX_3X2_F turn{ 1.f, 0.f, 0.f, 1.f, 0.f, 0.f };
+		// Smooth: the middle of the glass on the desktop, which says what monitor it is on.
+		std::optional<D2D1_POINT_2F> middle{};
 		float opacity{ 1.f };	// Smooth: below 1 while the glass comes or goes
 		bool pill{ false };	// Fluid Glass: cut to a fully rounded outline (Direct3D only)
 		bool square{ false };	// Fluid Glass: Windows draws the window with square corners, so the glass has none (Direct3D only)

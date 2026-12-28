@@ -32,6 +32,8 @@ namespace OpenGlass
 		D2D1_VECTOR_4F fgLimit;		// longest refraction shift in pixels, pill flag, grain strength, shadow lift flag
 		D2D1_VECTOR_4F fgDpi;		// physical pixels per logical pixel, realistic glass flag, direction toward the light (cos, sin)
 		D2D1_VECTOR_4F fgBend;		// Smooth: w, h, s of the matrix that bends the glass, and 1 if it is bent
+		D2D1_VECTOR_4F fgTurn;		// Smooth: the turn from the desktop to the target, by rows
+		D2D1_VECTOR_4F fgMove;		// Smooth: and how far it moves (x, y)
 	};
 
 	// 80 bytes/vertex：pos(2) + baseUV(2) + 8 samples packed into 4 float4

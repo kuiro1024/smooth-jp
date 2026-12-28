@@ -38,6 +38,15 @@ float2 SgBack(float2 v)
 	float3 m = fgBend.xyz;
 	return fgBend.w > 0.5f ? float2(m.y * v.x - m.z * v.y, m.x * v.y - m.z * v.x) / (m.x * m.y - m.z * m.z) : v;
 }
+// A screen on its side: the shape and its light are worked out upright, only the looking happens on the target.
+float2 SgUpright(float2 v)
+{
+	return float2(dot(v, fgTurn.xy), dot(v, fgTurn.zw));
+}
+float2 SgTurned(float2 v)
+{
+	return v.x * fgTurn.xy + v.y * fgTurn.zw;
+}
 float SgDepth(float2 p, out float2 n, out float radius, out float2 c, out float2 halfSize)
 {
 	halfSize = (fgRect.zw - fgRect.xy) * 0.5f;
@@ -94,6 +103,7 @@ float4 SgGlass(float2 p)
 {
 	// The step before: only the softness, at half the width and height. The glass then takes it from there.
 	[branch] if (fgLook.w > 1.5f) return float4(SgSoft(p * fgRect.xy, 0.0f), 1.0f);
+	p = SgUpright(p - fgMove.xy);
 	float k = fgDpi.x;
 	float2 n;
 	float radius;
@@ -127,9 +137,9 @@ float4 SgGlass(float2 p)
 		to = n;
 		shift = min(low * lerp(SG_LENS_TALL, SG_LENS_WIDE, n.x * n.x) * x * x, fgLimit.x);
 	}
-	float2 at = p - to * shift;
+	float2 at = SgTurned(p - to * shift) + fgMove.xy;
 	float3 behind = 0.0f;
-	[branch] if (fgFull.z > 0.001f) behind = SgSoft((at - fgClearPane.xy) * fgFull.xy, shift > 0.5f ? -to * shift * fgLook.x * (lens ? 1.0f : 0.5f) * fgFull.xy : 0.0f);
+	[branch] if (fgFull.z > 0.001f) behind = SgSoft((at - fgClearPane.xy) * fgFull.xy, shift > 0.5f ? -SgTurned(to) * shift * fgLook.x * (lens ? 1.0f : 0.5f) * fgFull.xy : 0.0f);
 	[branch] if (fgFull.z < 0.999f)
 	{
 		behind = lerp(texture0.SampleLevel(sampler0, (at - fgClearPane.xy) * fgTex.xy, 0.0f).rgb, behind, fgFull.z);

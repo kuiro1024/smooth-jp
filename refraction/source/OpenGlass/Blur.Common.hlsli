@@ -28,6 +28,8 @@ cbuffer BlurPSConstants : register(b0)
 	float4 fgDpi;		// physical pixels per logical pixel (the monitor's DPI / 96), realistic glass (0 off, 1 with all
 						// of its green, 2 with none of it), the direction toward the light (cos and sin of the light angle)
 	float4 fgBend;		// Smooth: w, h, s of the matrix that bends the glass, and 1 if it is bent
+	float4 fgTurn;		// Smooth: the turn from the desktop to the target, by rows
+	float4 fgMove;		// Smooth: and how far it moves (x, y)
 };
 
 Texture2D<float4> texture0 : register(t0);
