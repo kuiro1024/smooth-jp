@@ -1,7 +1,7 @@
 //! "Dentist tomorrow 3pm" / "Dentysta jutro 15:30" → a title, a day and maybe a time. The words come from the files of the
 //! languages, see `Words`.
 use crate::date::Date;
-use crate::i18n::{locales, words, Locale, Words};
+use crate::i18n::{words, Words};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Entry {
@@ -256,84 +256,15 @@ pub fn narrow_char(c: char) -> char {
         c => c,
     }
 }
-/// `timer 25`, `minutnik 1h 30m`, `10分タイマー` → seconds. The word may be of any language, nothing else is written like this.
-pub fn timer(text: &str) -> Option<i64> {
-    let text = narrow(text.trim()).to_lowercase();
-    locales().iter().map(Locale::words).find_map(|w| {
-        let long = w.timer.iter().find_map(|t| {
-            let behind = text.strip_prefix(t).filter(|r| w.no_spaces || r.starts_with(char::is_whitespace));
-            behind.or_else(|| text.strip_suffix(t).filter(|_| w.no_spaces))
-        })?;
-        length(&[words(), vec![w]].concat(), long)
-    })
-}
-/// `25`, `10m`, `1h 30m`, `90s`, `1:30` → seconds.
-pub fn duration(text: &str) -> Option<i64> {
-    length(&words(), &narrow(text))
-}
-fn length(say: Say, text: &str) -> Option<i64> {
-    let t = text.trim().to_lowercase();
-    if let Ok(m) = t.parse::<i64>() {
-        return (1..=1440).contains(&m).then(|| m * 60);
-    }
-    if let Some((m, s)) = t.split_once(':') {
-        let v = m.trim().parse::<i64>().ok()?.checked_mul(60)?.checked_add(s.trim().parse().ok()?)?;
-        return (v > 0 && v <= DAY_MAX).then_some(v);
-    }
-    let (mut total, mut num) = (0i64, String::new());
-    let mut unit = String::new();
-    let mut flush = |num: &mut String, unit: &mut String| -> Option<()> {
-        if num.is_empty() && unit.is_empty() {
-            return Some(());
-        }
-        let k = match unit.as_str() {
-            u if has(say, |w| &w.hours, u) => 3600,
-            u if has(say, |w| &w.minutes, u) => 60,
-            u if has(say, |w| &w.seconds, u) => 1,
-            _ => return None,
-        };
-        let secs = (num.replace(',', ".").parse::<f64>().ok()? * k as f64).round();
-        if !(0.0..=DAY_MAX as f64).contains(&secs) {
-            return None;
-        }
-        total = total.checked_add(secs as i64)?;
-        num.clear();
-        unit.clear();
-        Some(())
-    };
-    let mut last = ' ';
-    for c in t.chars() {
-        let before = std::mem::replace(&mut last, c);
-        if c.is_ascii_digit() {
-            if !unit.is_empty() {
-                flush(&mut num, &mut unit)?;
-            } else if !num.is_empty() && before.is_whitespace() {
-                return None;
-            }
-            num.push(c);
-        } else if matches!(c, '.' | ',') && !num.is_empty() && unit.is_empty() {
-            // "1.5h", or "2,5 min" the way it is written in Polish.
-            num.push(c);
-        } else if c.is_alphabetic() {
-            unit.push(c);
-        } else if !c.is_whitespace() && !num.is_empty() && unit.is_empty() {
-            // "5-10 min" is not 510 of them.
-            return None;
-        }
-    }
-    flush(&mut num, &mut unit)?;
-    (total > 0 && total <= DAY_MAX).then_some(total)
-}
-const DAY_MAX: i64 = 86_400;
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn say(codes: &[&str]) -> Vec<&'static Words> {
-        codes.iter().map(|c| crate::i18n::find(c).unwrap().words()).collect()
-    }
     fn some() -> Vec<&'static Words> {
         say(&["en", "pl", "ru"])
+    }
+    fn say(codes: &[&str]) -> Vec<&'static Words> {
+        codes.iter().map(|c| crate::i18n::find(c).unwrap().words()).collect()
     }
     #[test]
     fn understands() {
@@ -464,57 +395,5 @@ mod tests {
         assert_eq!(p("Lunch tomorrow"), Some(("Lunch".into(), t.add(1))));
         // Only the first day counts, also when it is today.
         assert_eq!(p("Today read the Monday report"), Some(("read the Monday report".into(), t)));
-    }
-    #[test]
-    fn durations() {
-        for (s, v) in [
-            ("25", 1500),
-            ("10m", 600),
-            ("1h 30m", 5400),
-            ("1ч 30м", 5400),
-            ("2 часа 5 минут", 7500),
-            ("1,5 ч", 5400),
-            ("90 сек", 90),
-            ("1 минута 30 секунд", 90),
-            ("1h30", 0),
-            ("90s", 90),
-            ("1:30", 90),
-            ("5 min", 300),
-            ("0", 0),
-            ("abc", 0),
-            ("99999999999999999999h", 0),
-            ("1.5h", 5400),
-            ("2,5 min", 150),
-            ("0.5 h 10m", 2400),
-            ("1..5h", 0),
-            ("1.5", 0),
-            ("5-10 min", 0),
-            ("1 minute", 60),
-            ("30 seconds", 30),
-            ("2 hrs 1 second", 7201),
-            ("1 godzinę 2 minuty", 3720),
-            ("45 sekund", 45),
-            ("5/10m", 0),
-            ("1 30m", 0),
-            ("1h, 30m", 5400),
-            ("5 m", 300),
-            ("5m!", 300),
-        ] {
-            assert_eq!(length(&some(), s).unwrap_or(0), v, "{s}");
-        }
-        for (s, v) in [
-            ("Timer 10 Minuten", 600),
-            ("minuteur 1h 30min", 5400),
-            ("计时10分钟", 600),
-            ("10分タイマー", 600),
-            ("タイマー １時間３０分", 5400),
-            ("타이머 25", 1500),
-            ("zamanlayıcı 90 sn", 90),
-            ("hẹn giờ 5 phút", 300),
-            ("timer", 0),
-            ("timers 10", 0),
-        ] {
-            assert_eq!(timer(s).unwrap_or(0), v, "{s}");
-        }
     }
 }

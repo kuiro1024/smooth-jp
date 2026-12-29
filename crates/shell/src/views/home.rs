@@ -1,4 +1,4 @@
-//! The pill's main panel: music, timer, things kept, the day.
+//! The pill's main panel: music, things kept, the day.
 use super::bar::{greeting, music_color};
 use crate::state::*;
 use crate::ui::*;
@@ -14,7 +14,7 @@ const LIST: f32 = 186.0;
 
 fn tabs(st: &State) -> Vec<Tab> {
     let h = &st.cfg.home;
-    [(h.stash, Tab::Stash), (h.todo, Tab::Todo), (h.notifications, Tab::Notes)].into_iter().filter(|t| t.0).map(|t| t.1).collect()
+    [(h.stash, Tab::Stash), (h.notifications, Tab::Notes)].into_iter().filter(|t| t.0).map(|t| t.1).collect()
 }
 /// The tab on show; the chosen one may have been switched off.
 fn tab(st: &State) -> Option<Tab> {
@@ -43,9 +43,6 @@ pub fn size(st: &State, ctx: Ctx) -> (f32, f32) {
     let mut y = PAD + 50.0 + 12.0;
     if h.media && st.track.is_some() {
         y += 116.0 + 10.0;
-    }
-    if h.timer {
-        y += 52.0 + 10.0;
     }
     if tab(st).is_some() {
         y += 36.0 + 10.0 + LIST + 10.0;
@@ -82,17 +79,12 @@ pub fn draw(ui: &mut Ui) {
         media(ui, a.cut_top(116.0));
         a.cut_top(10.0);
     }
-    if h.timer {
-        timer(ui, a.cut_top(52.0));
-        a.cut_top(10.0);
-    }
     if let Some(on) = tab(st) {
         let items: Vec<_> = tabs(st)
             .into_iter()
             .map(|t| {
                 let (name, n) = match t {
                     Tab::Stash => (tr("Stash"), 0),
-                    Tab::Todo => (tr("To do"), st.todos.iter().filter(|t| !t.done).count()),
                     Tab::Notes => (tr("Notifications"), st.unread()),
                 };
                 (if n > 0 { format!("{name}  {n}") } else { name.to_string() }, t == on, Act::Tab(t))
@@ -100,17 +92,12 @@ pub fn draw(ui: &mut Ui) {
             .collect();
         ui.segments(a.cut_top(36.0), &items);
         a.cut_top(10.0);
-        let mut list = a.cut_top(LIST);
+        let list = a.cut_top(LIST);
         a.cut_top(10.0);
-        if on == Tab::Todo {
-            ui.field(list.cut_bottom(36.0), Field::Todo, tr("Add a to-do"), Some(g::ADD), 13.0);
-            list.cut_bottom(6.0);
-        }
         let rows = rows(st, on);
         if rows == 0 {
             match on {
                 Tab::Stash => ui.empty(list, g::STASH, tr("Nothing here yet"), tr("What you copy waits here for you")),
-                Tab::Todo => ui.empty(list, g::TODO, tr("All done"), tr("Write down what you must not forget")),
                 Tab::Notes if st.notes_denied => {
                     ui.empty(rect(list.x, list.y, list.w, list.h - 40.0), g::BELL, tr("Windows is not sharing notifications"), tr("Allow access in Windows settings"));
                     let b = rect(list.cx() - 80.0, list.bottom() - 44.0, 160.0, 32.0);
@@ -119,7 +106,7 @@ pub fn draw(ui: &mut Ui) {
                 Tab::Notes => ui.empty(list, g::BELL, tr("No notifications"), tr("Enjoy the quiet")),
             }
         } else {
-            let extra = if on == Tab::Todo { 0.0 } else { 34.0 };
+            let extra = 34.0;
             let more = if on == Tab::Notes { st.notes.iter().filter(|n| links(n).next().is_some()).count() as f32 * LINKS } else { 0.0 };
             ui.out.body = Some((list, rows as f32 * row_height(on) + more + extra));
         }
@@ -224,41 +211,9 @@ pub(super) fn transport_keys(
     }
 }
 
-fn timer(ui: &mut Ui, r: Rect) {
-    let (st, c) = (ui.st, ui.c);
-    ui.card(r);
-    let mut a = r.inset(10.0, 9.0);
-    if let Some(t) = &st.timer {
-        let left = t.left().as_secs_f32();
-        let ring = a.cut_left(34.0);
-        ui.p.ring(ring.cx(), ring.cy(), 13.0, 3.2, left / t.total.max(1) as f32, c.accent, c.track);
-        a.cut_left(10.0);
-        ui.text(&countdown(left.ceil() as i64), a.cut_left(86.0), 20.0, 600, c.text);
-        ui.icon_button(a.cut_right(34.0), g::CLOSE, tr("End"), Act::TimerStop);
-        a.cut_right(4.0);
-        let (gl, l) = if t.paused.is_some() { (g::PLAY, tr("Resume")) } else { (g::PAUSE, tr("Pause")) };
-        ui.icon_button(a.cut_right(34.0), gl, l, Act::TimerPause);
-        ui.text(if t.focus { tr("Focus: alerts are quiet") } else { tr("Timer") }, a, 12.5, 400, c.dim);
-        return;
-    }
-    let focus = a.cut_right(118.0);
-    let m = st.cfg.home.focus_minutes;
-    ui.button(focus, Some(g::FOCUS), &format!("{} {m}", tr("Focus")), Kind::Primary, Act::Focus);
-    a.cut_right(8.0);
-    for n in [15, 5] {
-        ui.button(a.cut_right(if n > 9 { 62.0 } else { 55.0 }), None, &format!("{n} {}", tr("min")), Kind::Normal, Act::Timer(n * 60)).label = format!("{} {n} {}", tr("Timer"), tr("min"));
-        a.cut_right(6.0);
-    }
-    ui.spot(a, tr("Set a timer"), 10.0, Act::Field(Field::Timer)).role = Role::Field;
-    ui.p.icon(g::TIMER, a.cut_left(20.0), 15.0, c.dim);
-    a.cut_left(6.0);
-    ui.edit(a, Field::Timer, tr("Timer: 1h 30…"), 13.0);
-}
-
 fn rows(st: &State, t: Tab) -> usize {
     match t {
         Tab::Stash => st.stash.items.len(),
-        Tab::Todo => st.todos.len(),
         Tab::Notes => st.notes.len(),
     }
 }
@@ -271,7 +226,6 @@ const LINKS: f32 = 36.0;
 fn row_height(t: Tab) -> f32 {
     match t {
         Tab::Stash => 46.0,
-        Tab::Todo => 36.0,
         Tab::Notes => 62.0,
     }
 }
@@ -319,25 +273,6 @@ pub fn body(ui: &mut Ui) {
             let [more, clear] = a.center(a.w.min(340.0), 28.0).columns(2, 8.0)[..] else { return };
             ui.button(more, None, tr("Show everything"), Kind::Quiet, Act::Open(What::Clips));
             ui.button(clear, None, tr("Clear everything"), Kind::Quiet, Act::StashClear);
-        }
-        Tab::Todo => {
-            for (i, t) in st.todos.iter().enumerate() {
-                let mut r = a.cut_top(h);
-                let hit = rect(r.x, r.y + 1.0, r.w, h - 2.0);
-                let s = ui.spot(hit, &t.text, 10.0, Act::TodoDone(i));
-                s.role = Role::Toggle(t.done);
-                r.cut_left(8.0);
-                let b = r.cut_left(20.0).center(18.0, 18.0);
-                if t.done {
-                    ui.p.fill(b, 6.0, c.accent);
-                    ui.p.icon(g::CHECK, b, 11.0, c.on_accent);
-                } else {
-                    ui.p.stroke(b, 6.0, 1.6, c.faint);
-                }
-                r.cut_left(10.0);
-                ui.icon_button(r.cut_right(30.0).center(26.0, 26.0), g::CLOSE, tr("Delete"), Act::TodoDelete(i));
-                ui.text(&t.text, r, 13.0, 400, if t.done { c.faint } else { c.text });
-            }
         }
         Tab::Notes => {
             for n in &st.notes {
@@ -417,26 +352,20 @@ fn calendar(ui: &mut Ui, mut a: Rect) {
     if list.is_empty() {
         ui.text(tr("Nothing planned"), a.cut_top(40.0).inset(4.0, 0.0), 13.0, 400, c.dim);
     }
-    for (i, (start, end, title, place, own)) in list.iter().take(4).enumerate() {
+    for (i, (k, e)) in list.iter().take(4).enumerate() {
         let mut r = a.cut_top(40.0).inset(0.0, 2.0);
         ui.p.fill(r, 11.0, c.card);
-        let all_day = end - start >= 86400 || minutes(*start) == 0 && (own.is_some() || end > start && minutes(*end) == 0);
-        let past = if all_day { st.day < today } else { *end.max(start) < st.now };
+        let all_day = minutes(e.start) == 0;
+        let past = if all_day { st.day < today } else { e.start < st.now };
         ui.p.fill(rect(r.x + 7.0, r.y + 8.0, 3.0, r.h - 16.0), 1.5, if past { c.faint } else { c.accent });
         r.cut_left(18.0);
-        let when = if all_day { tr("All day").to_string() } else { st.clock(minutes(*start)) };
+        let when = if all_day { tr("All day").to_string() } else { st.clock(minutes(e.start)) };
         ui.text(&when, r.cut_left(62.0), 12.5, 600, c.dim);
-        if let Some(k) = own {
-            ui.icon_button(r.cut_right(32.0).center(26.0, 26.0), g::CLOSE, tr("Delete"), Act::EventDelete(*k));
-        }
+        ui.icon_button(r.cut_right(32.0).center(26.0, 26.0), g::CLOSE, tr("Delete"), Act::EventDelete(*k));
         if i == 3 && list.len() > 4 {
             ui.right(&format!("+{}", list.len() - 4), r.cut_right(34.0).inset(6.0, 0.0), 12.0, 600, c.dim);
         }
-        let w = ui.p.measure(title, 13.0, 400).min(r.w);
-        ui.text(title, r, 13.0, 400, if past { c.dim } else { c.text });
-        if !place.is_empty() && r.w - w > 60.0 {
-            ui.text(place, rect(r.x + w + 10.0, r.y, r.w - w - 18.0, r.h), 12.0, 400, c.faint);
-        }
+        ui.text(&e.title, r, 13.0, 400, if past { c.dim } else { c.text });
     }
     a.cut_top(8.0);
     let hint = if st.day == today { tr("Add to today: lunch 13:00") } else { tr("Add to this day: lunch 13:00") };

@@ -22,19 +22,14 @@ pub mod topic {
     pub const SOUND: u32 = 1 << 2;
     pub const NET: u32 = 1 << 3;
     pub const POWER: u32 = 1 << 4;
-    pub const STATS: u32 = 1 << 5;
     pub const APPS: u32 = 1 << 6;
     pub const ICONS: u32 = 1 << 7;
     pub const NOTES: u32 = 1 << 8;
     pub const TRAY: u32 = 1 << 9;
-    pub const WEATHER: u32 = 1 << 10;
     pub const AGENDA: u32 = 1 << 11;
     pub const LISTS: u32 = 1 << 12;
-    pub const TIMER: u32 = 1 << 13;
     pub const SEARCH: u32 = 1 << 14;
     pub const LIMITS: u32 = 1 << 15;
-    pub const GITHUB: u32 = 1 << 16;
-    pub const SCREEN: u32 = 1 << 17;
     pub const WALL: u32 = 1 << 18;
     pub const EDIT: u32 = 1 << 19;
     pub const PRIVACY: u32 = 1 << 20;
@@ -59,7 +54,6 @@ pub fn title(st: &State, w: &What) -> String {
         What::Update => tr("New version").into(),
         What::Toast => tr("Notifications").into(),
         What::Quick(_) => tr("Quick settings").into(),
-        What::Weather => tr("Weather").into(),
         What::Windows(id) => st.app_name(id),
         What::Carried(w) => st.wins.iter().find(|x| x.hwnd == *w).map_or(String::new(), |x| x.title.clone()),
         What::Settings(_) => tr("Settings").into(),
@@ -76,20 +70,14 @@ pub fn topics(w: &What) -> u32 {
     use smooth_core::config::Island as I;
     use topic::*;
     match w {
-        What::Island(I::Pill) => PILL | MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | SOUND | LISTS,
-        What::Island(I::Status) => CLOCK | NET | SOUND | POWER | WEATHER | PRIVACY,
+        What::Island(I::Pill) => PILL | MEDIA | NOTES | ICONS | AGENDA | CLOCK | SOUND | LISTS,
+        What::Island(I::Status) => CLOCK | NET | SOUND | POWER | PRIVACY,
         What::Island(I::Tray) => TRAY | ICONS,
         What::Island(I::ShowDesktop | I::Launcher | I::Band) => 0,
-        What::Island(I::Weather) => WEATHER,
         What::Island(I::Apps) | What::Widget(I::Apps) => APPS | ICONS,
-        What::Island(I::Memory | I::Cpu | I::Disk | I::Network) => STATS,
-        What::Widget(I::Memory | I::Cpu | I::Disk | I::Network) => STATS | ICONS,
         What::Island(I::Ai) | What::Widget(I::Ai) => LIMITS | CLOCK,
-        What::Island(I::Github) | What::Widget(I::Github) => GITHUB,
-        What::Island(I::ScreenTime) | What::Widget(I::ScreenTime) => SCREEN | ICONS | VIEW,
-        What::Island(I::Wallpaper) | What::Widget(I::Wallpaper) => WALL | ICONS,
         What::Widget(_) => VIEW,
-        What::Home => MEDIA | TIMER | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW | UPDATE,
+        What::Home => MEDIA | NOTES | ICONS | AGENDA | CLOCK | LISTS | EDIT | VIEW | UPDATE,
         What::Start => SEARCH | ICONS | APPS | EDIT | VIEW,
         What::Code => PILL | VIEW,
         What::Clips => LISTS | ICONS | EDIT | VIEW | CLOCK,
@@ -97,8 +85,7 @@ pub fn topics(w: &What) -> u32 {
         What::Update => UPDATE | VIEW,
         What::Toast => NOTES | ICONS,
         What::Switcher => VIEW | ICONS | EDIT,
-        What::Quick(_) => SOUND | NET | POWER | TRAY | ICONS | VIEW | EDIT | TIMER,
-        What::Weather => WEATHER,
+        What::Quick(_) => SOUND | NET | POWER | TRAY | ICONS | VIEW | EDIT,
         What::Windows(_) => APPS | ICONS | PLAYERS | MEDIA,
         What::Carried(_) => APPS | ICONS,
         What::Menu(_) => VIEW,
@@ -172,7 +159,7 @@ pub fn size(st: &State, sh: &Shared, ctx: Ctx, w: &What) -> (f32, f32) {
         What::Toast => bar::toast_size(st, sh),
         What::Switcher => switcher::size(st, ctx),
         What::Quick(q) => quick::size(st, ctx, *q),
-        What::Widget(_) | What::Weather | What::Windows(_) => widgets::size(st, ctx, w),
+        What::Widget(_) | What::Windows(_) => widgets::size(st, ctx, w),
         What::Carried(_) => widgets::PREVIEW,
         What::Menu(m) => menu::size(st, sh, ctx, m),
         What::Tip(t) => (sh.measure(t, 12.5, 400, None).0.min(420.0).ceil() + 22.0 + if swatch(t).is_some() { 22.0 } else { 0.0 }, 30.0),
@@ -200,7 +187,7 @@ pub fn radius(w: &What, h: f32) -> f32 {
         What::Menu(_) => 18.0,
         What::Carried(_) => 15.0,
         What::Tip(_) => 11.0,
-        What::Widget(_) | What::Weather | What::Windows(_) | What::Toast => 24.0,
+        What::Widget(_) | What::Windows(_) | What::Toast => 24.0,
         _ => 28.0,
     }
 }
@@ -217,7 +204,7 @@ pub fn draw(ui: &mut Ui, w: &What) {
         What::Toast => bar::toast(ui),
         What::Switcher => switcher::draw(ui),
         What::Quick(q) => quick::draw(ui, *q),
-        What::Widget(_) | What::Weather | What::Windows(_) | What::Carried(_) => widgets::draw(ui, w),
+        What::Widget(_) | What::Windows(_) | What::Carried(_) => widgets::draw(ui, w),
         What::Menu(m) => menu::draw(ui, m),
         What::Tip(t) => {
             let mut a = ui.p.area();
@@ -241,7 +228,7 @@ pub fn body(ui: &mut Ui, w: &What) {
         What::Quick(q) => quick::body(ui, *q),
         What::Settings(p) => settings::body(ui, *p),
         What::Update => update::body(ui),
-        What::Widget(_) | What::Weather | What::Windows(_) => widgets::body(ui, w),
+        What::Widget(_) | What::Windows(_) => widgets::body(ui, w),
         _ => {}
     }
 }
@@ -254,11 +241,11 @@ mod tests {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
         let mut st = State::new(Default::default(), look);
         let home = key(&st, &What::Home);
-        st.tab = Tab::Todo;
-        let todo = key(&st, &What::Home);
-        assert_eq!(change(&home, &todo), Change::Content);
+        st.tab = Tab::Notes;
+        let notes = key(&st, &What::Home);
+        assert_eq!(change(&home, &notes), Change::Content);
         st.month = true;
-        assert_eq!(change(&todo, &key(&st, &What::Home)), Change::InPlace);
+        assert_eq!(change(&notes, &key(&st, &What::Home)), Change::InPlace);
         assert_eq!(change(&key(&st, &What::Settings(Page::General)), &key(&st, &What::Settings(Page::Look))), Change::Content);
         let clips = key(&st, &What::Clips);
         st.sort = smooth_core::stash::Sort::Pictures;

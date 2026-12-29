@@ -78,7 +78,7 @@ fn central(st: &State, ctx: Ctx, p: &Panel) -> bool {
 pub fn hazes(st: &State, p: Option<&Panel>) -> Behind {
     match p.map(|p| &p.what) {
         Some(What::Quick(_)) => st.cfg.look.behind_quick,
-        Some(What::Start | What::Home | What::Clips | What::Weather | What::Widget(_) | What::Update) => st.cfg.look.behind_panels,
+        Some(What::Start | What::Home | What::Clips | What::Widget(_) | What::Update) => st.cfg.look.behind_panels,
         _ => Behind::Unchanged,
     }
 }
@@ -894,6 +894,34 @@ impl Overlay {
 
     /// Send islands over the edge (`false`) or bring them back (`true`), in a wave that starts at
     /// `from`, a place along the bar, or ends there. Returns how long the last one is on its way.
+    /// How far down the dock goes to be out of sight, with its shadow.
+    fn sunk(&self, s: &Surface) -> f32 {
+        (self.ctx.h - s.rect.y + 24.0) * self.scale
+    }
+    /// How far the dock has to come up, in pixels, until all of it is there. `None` if there is none.
+    pub fn climb(&self, st: &State) -> Option<f32> {
+        let dock = self.bar.iter().find(|b| b.0 == Island::Apps).filter(|_| st.cfg.bar.split())?;
+        Some((self.ctx.h - dock.1.rect.y) * self.scale)
+    }
+    /// Whether the dock is above or below this place along the edge. A bar that is no dock takes all of it.
+    pub fn spans(&self, st: &State, x: i32) -> bool {
+        let dock = self.bar.iter().find(|b| b.0 == Island::Apps).filter(|_| st.cfg.bar.split());
+        dock.is_none_or(|d| {
+            let (r, x) = (d.1.rect, self.point(x - self.m.x, 0).0);
+            x > r.x - 24.0 && x < r.right() + 24.0
+        })
+    }
+    /// Hold the dock so many pixels above the edge, as far as it has been pulled; at 0 it goes back.
+    pub fn pull_up(&self, motion: Motion, up: f32) {
+        let dock = self.bar.iter().find(|b| b.0 == Island::Apps).zip(self.carriers.iter().find(|c| c.0 == Island::Apps));
+        let Some(((_, s), (_, c))) = dock.filter(|_| self.side != Side::Here) else { return };
+        let down = self.sunk(s);
+        let _ = if up > 0.0 {
+            c.lift(down, (self.ctx.h - s.rect.y) * self.scale - up, motion.pull())
+        } else {
+            c.lower(down, motion.lower(), motion.lowered())
+        };
+    }
     fn carry(&self, st: &State, motion: Motion, from: Option<f32>, which: impl Fn(Island) -> Option<bool>) -> Duration {
         let cx = Cx { gfx: &self.gfx, st, motion, ctx: self.ctx, scale: self.scale, lens: &self.lens };
         let x = from.unwrap_or(self.ctx.w / 2.0);
@@ -907,7 +935,7 @@ impl Overlay {
         for (i, s, c, on) in list {
             if split && i == Island::Apps {
                 // The dock is lifted as a whole, wherever the pointer is; its shadow goes with it.
-                let down = (self.ctx.h - s.rect.y + 24.0) * self.scale;
+                let down = self.sunk(s);
                 let _ = if on { c.rise(down, motion.rise()) } else { c.lower(down, motion.lower(), motion.lowered()) };
                 if !on {
                     longest = longest.max(motion.lowered());
@@ -947,7 +975,7 @@ impl Overlay {
             return;
         }
         let away = Away { x: 0.0, y: -(layout::BAND + 4.0) * self.scale, scale: 1.0 };
-        for (_, c) in self.carriers.iter().filter(|(i, _)| matches!(i, Island::Pill | Island::Weather) && self.side.shows(*i)) {
+        for (_, c) in self.carriers.iter().filter(|(i, _)| matches!(i, Island::Pill) && self.side.shows(*i)) {
             let _ = if on { c.leave(away, motion.sink(), Duration::ZERO, motion.popover()) } else { c.enter(away, motion.retreat(), Duration::ZERO, motion.content_out()) };
         }
     }
@@ -1345,7 +1373,7 @@ mod tests {
                 assert_eq!(grows_from(&st, &what), (!floating).then_some(Island::Pill));
             }
             assert_eq!(grows_from(&st, &What::Quick(Quick::Main)), (!floating).then_some(Island::Status));
-            assert_eq!(grows_from(&st, &What::Widget(Island::Github)), None);
+            assert_eq!(grows_from(&st, &What::Widget(Island::Ai)), None);
         }
     }
     #[test]

@@ -11148,8 +11148,12 @@
         "age": 1,
         "sha256": "f00ac00fa9657a167c80d0e080a4050a8f10266dd2d35b5b3999d4aea89c8ca8"
       },
-      "resolution_contract": "cdb616e39ec7effb3c08e67e5d0b61fef912a4fbad574f2e72a1ddcfb3104c77",
+      "resolution_contract": "4a34b396b5cdd8c9220de90ff1e22d6bf557ac23b7ec5a1d84731eb445be095e",
       "symbols": {
+        "AnimatedTransitionVisualWrapper::AnimatedTransitionVisualWrapper": {
+          "name": "public: __cdecl winrt::Udwm::Transitions::implementation::AnimatedTransitionVisualWrapper::AnimatedTransitionVisualWrapper(class CTopLevelWindow3D * __ptr64) __ptr64",
+          "rva": "0x2ED08"
+        },
         "CAccent::SetClipRegion": {
           "name": "public: void __cdecl CAccent::SetClipRegion(class CBaseGeometryProxy * __ptr64) __ptr64",
           "rva": "0x46DCC"
@@ -11182,13 +11186,37 @@
           "name": "protected: virtual long __cdecl CAtlasedImage::AppendAtlasNineGrid(struct AtlasedRects & __ptr64,class CBitmapSource * __ptr64) __ptr64",
           "rva": "0x3AC90"
         },
+        "CAtlasedImage::Create": {
+          "name": "public: static long __cdecl CAtlasedImage::Create(class CAtlasedImage * __ptr64 * __ptr64)",
+          "rva": "0x3A16C"
+        },
+        "CAtlasedImage::SetBitmapSource": {
+          "name": "public: void __cdecl CAtlasedImage::SetBitmapSource(class CBitmapSource * __ptr64) __ptr64",
+          "rva": "0x3A0D8"
+        },
         "CAtlasedImage::SetDirtyFlags": {
           "name": "protected: void __cdecl CAtlasedImage::SetDirtyFlags(unsigned long,unsigned long) __ptr64",
           "rva": "0x1133C"
         },
+        "CAtlasedImage::SetOffset": {
+          "name": "public: void __cdecl CAtlasedImage::SetOffset(struct tagPOINT const & __ptr64) __ptr64",
+          "rva": "0xB6A8"
+        },
+        "CAtlasedImage::SetOpacity": {
+          "name": "public: void __cdecl CAtlasedImage::SetOpacity(float) __ptr64",
+          "rva": "0x39370"
+        },
+        "CAtlasedImage::SetSize": {
+          "name": "public: void __cdecl CAtlasedImage::SetSize(struct tagSIZE const & __ptr64) __ptr64",
+          "rva": "0xB6D8"
+        },
         "CAtlasedRectsVisual::AddAtlasImage": {
           "name": "public: long __cdecl CAtlasedRectsVisual::AddAtlasImage(class CAtlasedImage * __ptr64) __ptr64",
           "rva": "0x373CC"
+        },
+        "CAtlasedRectsVisual::Create": {
+          "name": "public: static long __cdecl CAtlasedRectsVisual::Create(class CAtlasedRectsVisual * __ptr64 * __ptr64)",
+          "rva": "0x3D0C8"
         },
         "CAtlasedRectsVisual::InsertAtlasImageAtIndex": {
           "name": "public: long __cdecl CAtlasedRectsVisual::InsertAtlasImageAtIndex(class CAtlasedImage * __ptr64,unsigned int) __ptr64",
@@ -11198,6 +11226,14 @@
           "name": "public: void __cdecl CAtlasedRectsVisual::RemoveAtlasImage(class CAtlasedImage * __ptr64) __ptr64",
           "rva": "0x3B54C"
         },
+        "CBitmapSource::Create(IWICBitmap)": {
+          "name": "public: static long __cdecl CBitmapSource::Create(struct IWICBitmap * __ptr64,struct _MARGINS const * __ptr64,class CBitmapSource * __ptr64 * __ptr64)",
+          "rva": "0x3198"
+        },
+        "CBitmapSource::Create(clip)": {
+          "name": "public: static long __cdecl CBitmapSource::Create(class CBitmapSource const * __ptr64,struct tagRECT const & __ptr64,struct _MARGINS const * __ptr64,class CBitmapSource * __ptr64 * __ptr64)",
+          "rva": "0xF884"
+        },
         "CButton::DrawStateW": {
           "name": "private: void __cdecl CButton::DrawStateW(class CAtlasButton * __ptr64,enum CButton::ButtonStates) __ptr64",
           "rva": "0x39FA4"
@@ -11205,6 +11241,14 @@
         "CButton::RedrawVisual": {
           "name": "private: long __cdecl CButton::RedrawVisual(void) __ptr64",
           "rva": "0x393C0"
+        },
+        "CButton::SetVisualStates": {
+          "name": "public: long __cdecl CButton::SetVisualStates(class CBitmapSourceArray const & __ptr64,class CBitmapSourceArray const & __ptr64,float) __ptr64",
+          "rva": "0x39600"
+        },
+        "CButton::UpdateAtlasPositionAndSize": {
+          "name": "private: void __cdecl CButton::UpdateAtlasPositionAndSize(void) __ptr64",
+          "rva": "0x76A54"
         },
         "CButton::UpdateCrossfade": {
           "name": "private: void __cdecl CButton::UpdateCrossfade(void) __ptr64",
@@ -11294,6 +11338,10 @@
           "name": "public: long __cdecl CSolidColorLegacyMilBrushProxy::Update(double,struct _D3DCOLORVALUE const & __ptr64) __ptr64",
           "rva": "0x20400"
         },
+        "CSolidRectangleVisual::Create": {
+          "name": "public: static long __cdecl CSolidRectangleVisual::Create(class CSolidRectangleVisual * __ptr64 * __ptr64)",
+          "rva": "0x8BE20"
+        },
         "CSpriteVisual::SetSize": {
           "name": "public: virtual void __cdecl CSpriteVisual::SetSize(struct tagSIZE const * __ptr64) __ptr64",
           "rva": "0x5B980"
@@ -11305,6 +11353,14 @@
         "CTopLevelWindow3D::EnsureRenderData": {
           "name": "private: long __cdecl CTopLevelWindow3D::EnsureRenderData(void) __ptr64",
           "rva": "0x45DD0"
+        },
+        "CTopLevelWindow3D::ReleaseSceneObjects": {
+          "name": "private: void __cdecl CTopLevelWindow3D::ReleaseSceneObjects(void) __ptr64",
+          "rva": "0x50CEC"
+        },
+        "CTopLevelWindow3D::UpdateAnimatedResources": {
+          "name": "private: long __cdecl CTopLevelWindow3D::UpdateAnimatedResources(void) __ptr64",
+          "rva": "0x41A38"
         },
         "CTopLevelWindow::CloneVisualTreeForLivePreview": {
           "name": "public: long __cdecl CTopLevelWindow::CloneVisualTreeForLivePreview(bool,class CTopLevelWindow * __ptr64 * __ptr64) __ptr64",
@@ -11341,6 +11397,10 @@
         "CTopLevelWindow::OnBlurBehindUpdated": {
           "name": "public: void __cdecl CTopLevelWindow::OnBlurBehindUpdated(void) __ptr64",
           "rva": "0xBBFC"
+        },
+        "CTopLevelWindow::OnWindowSizeUpdated": {
+          "name": "public: long __cdecl CTopLevelWindow::OnWindowSizeUpdated(void) __ptr64",
+          "rva": "0x30F50"
         },
         "CTopLevelWindow::TreatAsActiveWindow": {
           "name": "private: bool __cdecl CTopLevelWindow::TreatAsActiveWindow(void)const __ptr64",
@@ -11402,6 +11462,14 @@
           "name": "public: void __cdecl CVisual::SetInsetFromParentLeft(int) __ptr64",
           "rva": "0x5D3C0"
         },
+        "CVisual::SetOffset": {
+          "name": "public: void __cdecl CVisual::SetOffset(struct tagPOINT const * __ptr64) __ptr64",
+          "rva": "0xB0BC"
+        },
+        "CVisual::SetOpacity": {
+          "name": "public: virtual void __cdecl CVisual::SetOpacity(double) __ptr64",
+          "rva": "0xED00"
+        },
         "CVisual::SetSize": {
           "name": "public: virtual void __cdecl CVisual::SetSize(struct tagSIZE const * __ptr64) __ptr64",
           "rva": "0x5D330"
@@ -11409,6 +11477,10 @@
         "CVisual::UpdateOffset": {
           "name": "protected: virtual long __cdecl CVisual::UpdateOffset(void) __ptr64",
           "rva": "0x9BE0"
+        },
+        "CVisual::UpdateOpacity": {
+          "name": "public: virtual long __cdecl CVisual::UpdateOpacity(void) __ptr64",
+          "rva": "0xB0F0"
         },
         "CVisualProxy::SetSize": {
           "name": "public: long __cdecl CVisualProxy::SetSize(double,double) __ptr64",

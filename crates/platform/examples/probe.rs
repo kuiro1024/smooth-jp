@@ -76,16 +76,6 @@ fn main() {
                 let _ = tx.send(power::Cmd::Refresh);
                 wait(2500);
             }
-            "stats" => {
-                let mut s = stats::Sampler::default();
-                s.sample(true, true);
-                s.top(5, false);
-                wait(500);
-                let t = Instant::now();
-                println!("{:?} in {:?}", s.sample(true, true), t.elapsed());
-                let t = Instant::now();
-                println!("{:#?} in {:?}", s.top(4, false), t.elapsed());
-            }
             "clip" => println!(
                 "{}",
                 match clipboard::read(0) {
@@ -136,9 +126,8 @@ fn main() {
                 let mut x = wallpaper::pixels(&p, 320, 180);
                 println!("accent {:?}", smooth_core::color::accent(&x.rgba()).map(|c| c.hex()));
                 x.blur(8);
-                println!("{} choices", wallpaper::choices(60).len());
             }
-            "web" => println!("{:?}", web::get("https://api.open-meteo.com/v1/forecast?latitude=52&longitude=21&current=temperature_2m").map(|t| t.len())),
+            "web" => println!("{:?}", web::get("https://api.github.com/zen").map(|t| t.len())),
             "privacy" => {
                 privacy::watch(show("in use"));
                 wait(200);

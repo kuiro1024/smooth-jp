@@ -4,7 +4,7 @@
 //! names its days and months, which plural rule it follows) and `English = translation` lines. Forms of a number
 //! are a line with `one|many` as the key and one form per `|` as the value. The number goes in front, or where a form has `{}`.
 //!
-//! The `@add_` lines are what somebody writes in that language when they add an appointment or a timer: words or phrases with
+//! The `@add_` lines are what somebody writes in that language when they add an appointment: words or phrases with
 //! commas between them. They are understood next to the English ones.
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -84,7 +84,6 @@ pub struct Words {
     pub hours: Phrases,
     pub minutes: Phrases,
     pub seconds: Phrases,
-    pub timer: Phrases,
 }
 impl Words {
     fn set(&mut self, name: &str, value: &'static str) {
@@ -105,7 +104,6 @@ impl Words {
             "hours" => &mut self.hours,
             "minutes" => &mut self.minutes,
             "seconds" => &mut self.seconds,
-            "timer" => &mut self.timer,
             _ => return,
         };
         *to = list(value);
@@ -431,7 +429,6 @@ mod tests {
             [f(0), f(1), f(2), f(5), f(11), f(12), f(14), f(21), f(22), f(101), f(111)],
             ["0 окон", "1 окно", "2 окна", "5 окон", "11 окон", "12 окон", "14 окон", "21 окно", "22 окна", "101 окно", "111 окон"].map(String::from)
         );
-        assert_eq!(plural(2, "agent at work", "agents at work"), "2 агента работают");
         assert_eq!(plural(5, "account with limits", "accounts with limits"), "5 аккаунтов с лимитами");
         assert_eq!(plural(3, "a thing", "things"), "3 things");
         assert_eq!((span(4 * 3600 + 13 * 60), exact(90)), ("4ч 13м".into(), "1м 30с".into()));
@@ -520,7 +517,7 @@ mod tests {
             assert!(["{weekday}", "{day}", "{month}"].iter().all(|p| c.long_date.contains(p)), "{}: long_date", l.code);
             assert!(["{month}", "{year}"].iter().all(|p| c.month_year.contains(p)), "{}: month_year", l.code);
             let w = &c.words;
-            assert!(w.days.len() == 7 && w.days.iter().chain([&w.today, &w.tomorrow, &w.hours, &w.minutes, &w.seconds, &w.timer]).all(|p| !p.is_empty()), "{}: @add_", l.code);
+            assert!(w.days.len() == 7 && w.days.iter().chain([&w.today, &w.tomorrow, &w.hours, &w.minutes, &w.seconds]).all(|p| !p.is_empty()), "{}: @add_", l.code);
             assert!(w.short.iter().all(|s| w.days.iter().any(|d| d.contains(s))) && w.at.iter().all(|a| w.joiners.contains(a)), "{}: @add_short or @add_at", l.code);
         }
         let first = find("pl").unwrap().texts();

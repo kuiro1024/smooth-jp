@@ -9,10 +9,10 @@ use smooth_core::edit::TextBox;
 use smooth_core::i18n::tr;
 use smooth_core::removal::Remove;
 use smooth_core::stash::StashKind;
-use smooth_core::store::{OwnEvent, Todo};
+use smooth_core::store::OwnEvent;
 use smooth_core::toast::Does;
 use smooth_core::{quickadd, Rect};
-use smooth_platform::{apps, audio, clipboard, media, net, notify, power, taskbar, tray, util, wallpaper, wins};
+use smooth_platform::{apps, audio, clipboard, media, net, notify, power, taskbar, tray, util, wins};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::RECT;
 
@@ -166,23 +166,6 @@ impl App {
                 }
                 let _ = self.to.media.send(c);
             }
-            Act::Timer(s) => self.timer(s, false),
-            Act::Focus => self.timer(self.st.cfg.home.focus_minutes * 60, true),
-            Act::TimerPause => {
-                if let Some(t) = &mut self.st.timer {
-                    match t.paused.take() {
-                        Some(left) => t.ends = Instant::now() + left,
-                        None => t.paused = Some(t.left()),
-                    }
-                }
-                self.cancel(Tick::Second);
-                self.dirty |= topic::TIMER;
-            }
-            Act::TimerStop => {
-                self.st.timer = None;
-                self.cancel(Tick::Second);
-                self.dirty |= topic::TIMER;
-            }
 
             Act::Apps(s) => {
                 self.st.sort_of_app = s;
@@ -210,27 +193,6 @@ impl App {
             Act::StashClear => {
                 let gone = self.st.stash.clear();
                 self.forget_pictures(gone);
-            }
-            Act::TodoDone(i) => {
-                if let Some(t) = self.st.todos.get_mut(i) {
-                    t.done ^= true;
-                }
-                self.todos_changed();
-            }
-            Act::TodoDelete(i) => {
-                if i < self.st.todos.len() {
-                    self.st.todos.remove(i);
-                }
-                self.todos_changed();
-            }
-            Act::Agent(id) => {
-                if self.st.toast.as_ref().is_some_and(|t| t.to == To::Thread(id.clone())) {
-                    self.st.toast = None;
-                    self.dirty |= topic::NOTES;
-                }
-                if let Some(link) = smooth_platform::agents::root().and_then(|r| smooth_platform::agents::link(&r, &id)) {
-                    self.act(Act::Url(link), at);
-                }
             }
             Act::NoteOpen(id) => {
                 let note = self.st.notes.iter().find(|n| n.id == id).or(self.st.toast.as_ref().map(|t| &t.note)).cloned();
@@ -381,13 +343,6 @@ impl App {
             }
             Act::TrayMenu(i) => self.tray_icon(i, at, tray::Click::Right),
 
-            Act::Wallpaper(p) => util::thread("set wallpaper", move || {
-                wallpaper::set(&p);
-            }),
-            Act::ScreenDay(d) => {
-                self.st.screen_day = d.clamp(-59, 0);
-                self.dirty |= topic::VIEW | topic::SCREEN;
-            }
             Act::Url(u) => {
                 self.expect();
                 self.close(false);
@@ -410,11 +365,6 @@ impl App {
                     self.close(true);
                     self.say(tr("Copied"), &t);
                 }
-            }
-            Act::Town(t) => {
-                self.st.drafts.insert(Field::Town, TextBox::default());
-                self.set_field(None);
-                self.set(|c| c.weather.town = Some(t));
             }
             Act::Set(f) => self.set(|c| f(c)),
             Act::Autostart(on) => {
@@ -515,14 +465,6 @@ impl App {
             apps::launch(&id, admin);
         });
     }
-    fn timer(&mut self, secs: i64, focus: bool) {
-        self.st.timer = Some(Timer { total: secs, ends: Instant::now() + Duration::from_secs(secs.max(1) as u64), paused: None, focus });
-        self.cancel(Tick::Second);
-        self.dirty |= topic::TIMER;
-        if self.panel() == Some(&What::Start) {
-            self.close(true);
-        }
-    }
     fn dismiss(&mut self, id: u32) {
         if id != 0 {
             self.to.notes(notify::Cmd::Remove(id));
@@ -553,11 +495,6 @@ impl App {
         }
         clipboard::write(self.link_host(), &clipboard::Clip::Text(t.into()))
     }
-    fn todos_changed(&mut self) {
-        self.unsaved.todos = true;
-        self.after(Tick::Save, 500);
-        self.dirty |= topic::LISTS;
-    }
     fn events_changed(&mut self) {
         self.unsaved.own = true;
         self.after(Tick::Save, 500);
@@ -573,33 +510,12 @@ impl App {
         };
         match f {
             Field::Search | Field::Filter | Field::Clips => {}
-            Field::Todo | Field::Agenda => {
-                let today = self.st.today();
+            Field::Agenda => {
                 // On another day's page a day has to be named only to mean a different one.
-                let page = if f == Field::Agenda { self.st.day } else { today };
-                let Some(e) = quickadd::parse(&text, today, page) else { return };
-                let day = e.day;
-                match (f, e.minutes) {
-                    (Field::Todo, None) => {
-                        self.st.todos.push(Todo { text: e.title, done: false, day });
-                        self.todos_changed();
-                    }
-                    (_, m) => {
-                        self.st.own.push(OwnEvent { title: e.title, start: day.at(m.unwrap_or(0)) });
-                        self.events_changed();
-                        if f == Field::Todo {
-                            self.st.day = day;
-                        }
-                    }
-                }
+                let Some(e) = quickadd::parse(&text, self.st.today(), self.st.day) else { return };
+                self.st.own.push(OwnEvent { title: e.title, start: e.day.at(e.minutes.unwrap_or(0)) });
+                self.events_changed();
                 clear(self);
-            }
-            Field::Timer => {
-                if let Some(s) = quickadd::duration(&text) {
-                    clear(self);
-                    self.set_field(None);
-                    self.timer(s, false);
-                }
             }
             Field::WifiPassword => {
                 if let Some(ssid) = self.st.wifi_ask.take() {
@@ -608,27 +524,6 @@ impl App {
                 clear(self);
                 self.set_field(None);
                 self.dirty |= topic::VIEW;
-            }
-            Field::Town => {
-                if let Some(t) = self.st.towns.first().cloned() {
-                    clear(self);
-                    self.set_field(None);
-                    self.set(|c| c.weather.town = Some(t));
-                }
-            }
-            Field::Calendar => {
-                let url = text.replacen("webcal://", "https://", 1);
-                if url.starts_with("http://") {
-                    self.say(tr("Only addresses that start with https:// work"), "");
-                } else if url.starts_with("https://") {
-                    clear(self);
-                    self.set_field(None);
-                    self.set(|c| {
-                        if !c.feeds.calendars.contains(&url) {
-                            c.feeds.calendars.push(url)
-                        }
-                    });
-                }
             }
             Field::Limits => {
                 // Explorer copies paths in quotes.
@@ -647,7 +542,7 @@ impl App {
                     self.say(tr("There is no such file"), &from);
                 }
             }
-            Field::Name | Field::Font | Field::Github => self.set_field(None),
+            Field::Name | Field::Font => self.set_field(None),
         }
     }
     /// Fields that hold a setting take effect when they are left.
@@ -657,11 +552,6 @@ impl App {
         match f {
             Field::Name => self.set(|c| c.general.name = t),
             Field::Font => self.set(|c| c.look.font = t),
-            Field::Github => {
-                // A pasted address of the profile is fine too.
-                let name = t.trim_end_matches('/').rsplit(['/', '@']).next().unwrap_or("").to_string();
-                self.set(|c| c.feeds.github = name)
-            }
             _ => {}
         }
     }
@@ -681,10 +571,8 @@ impl App {
         }
     }
 
-    /// To-dos ticked off before today have done their duty.
+    /// Events of long ago have done their duty.
     pub fn tidy(&mut self) {
-        let today = self.st.today();
-        self.st.todos.retain(|t| !(t.done && t.day < today));
         let old = self.st.now - 90 * 86400;
         self.st.own.retain(|e| e.start > old);
     }

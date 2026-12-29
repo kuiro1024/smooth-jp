@@ -1,6 +1,5 @@
 //! Settings. One TOML file; anything missing or wrong falls back to its default.
 use crate::color::Color;
-use crate::feeds::Town;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -41,16 +40,8 @@ choice!(
     Detail { Rings, Numbers, Names }
 );
 choice!(
-    /// Which news of the agents in T3 Code the pill tells: none, only when one cannot go on alone, or also when one is done.
-    Agents { Off, Needed, All }
-);
-choice!(
     /// Where an AI account is shown.
     Seat { Bar, Panel, Hidden }
-);
-choice!(
-    /// What the disk island tells: the space that is left, or how busy the drive is.
-    DiskShows { Free, Activity }
 );
 choice!(Glass { Live, Refract, Wallpaper, Solid });
 choice!(
@@ -61,7 +52,7 @@ choice!(Theme { Dark, Light, Auto });
 choice!(MotionStyle { Springy, Calm });
 choice!(MotionSpeed { Normal, Relaxed, Snappy });
 choice!(Clock { Auto, H24, H12 });
-choice!(Units { Celsius, Fahrenheit });
+
 choice!(Size { Normal, Small, Large, Larger });
 choice!(Engine { Google, DuckDuckGo, Bing, Brave });
 
@@ -102,19 +93,11 @@ pub enum Island {
     Status,
     Pill,
     Apps,
-    Memory,
-    Cpu,
-    Disk,
-    Network,
     Ai,
-    Github,
-    ScreenTime,
-    Wallpaper,
     Tray,
     ShowDesktop,
-    /// The button for Start, the weather and the glass of the bar along the top. Only there, and never in `order`.
+    /// The button for Start and the glass of the bar along the top. Only there, and never in `order`.
     Launcher,
-    Weather,
     Band,
 }
 
@@ -123,18 +106,10 @@ impl Island {
         Island::Status,
         Island::Pill,
         Island::Apps,
-        Island::Memory,
-        Island::Cpu,
-        Island::Disk,
-        Island::Network,
         Island::Ai,
-        Island::Github,
-        Island::ScreenTime,
-        Island::Wallpaper,
         Island::Tray,
         Island::ShowDesktop,
         Island::Launcher,
-        Island::Weather,
         Island::Band,
     ];
     /// The pill and the apps are the bar itself; the rest can be switched off.
@@ -143,7 +118,7 @@ impl Island {
     }
     /// Belongs to the bar along the top and has no place of its own in the order.
     pub fn extra(self) -> bool {
-        matches!(self, Island::Launcher | Island::Weather | Island::Band)
+        matches!(self, Island::Launcher | Island::Band)
     }
 }
 
@@ -154,7 +129,6 @@ pub struct Config {
     pub look: Look,
     pub bar: Bar,
     pub home: Home,
-    pub weather: WeatherCfg,
     pub search: SearchCfg,
     pub alerts: Alerts,
     pub games: Games,
@@ -174,6 +148,8 @@ pub struct General {
     pub round_windows: bool,
     /// Some space around snapped windows.
     pub space_windows: bool,
+    /// The buttons of a Mac on every window.
+    pub mac_buttons: bool,
     pub win_key: bool,
     pub alt_tab: bool,
     pub media_keys: bool,
@@ -208,6 +184,7 @@ pub struct Look {
 #[serde(default)]
 pub struct Bar {
     pub edge: Edge,
+    #[serde(deserialize_with = "known")]
     pub order: Vec<Island>,
     pub all_screens: bool,
     /// Only with a bar on every screen.
@@ -226,7 +203,6 @@ pub struct Bar {
     pub magnify: bool,
     pub middle_click_closes: bool,
     pub labels: bool,
-    pub disk: DiskShows,
     /// App ids. `None` until the first change: then the taskbar's own pins are used.
     pub pins: Option<Vec<String>>,
     pub hidden_apps: Vec<String>,
@@ -234,6 +210,12 @@ pub struct Bar {
     pub start_pins: Option<Vec<String>>,
     /// Persistent notification icon identities, in the order they were pinned.
     pub tray_pins: Vec<String>,
+}
+
+/// Files of older versions name islands that are gone. Those are left out, and the rest keeps its order.
+fn known<'a, D: serde::Deserializer<'a>>(d: D) -> Result<Vec<Island>, D::Error> {
+    let all = Vec::<toml::Value>::deserialize(d)?;
+    Ok(all.into_iter().filter_map(|v| v.try_into().ok()).collect())
 }
 
 impl Bar {
@@ -267,19 +249,9 @@ impl Bar {
 #[serde(default)]
 pub struct Home {
     pub media: bool,
-    pub timer: bool,
     pub stash: bool,
-    pub todo: bool,
     pub notifications: bool,
     pub calendar: bool,
-    pub focus_minutes: i64,
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct WeatherCfg {
-    pub town: Option<Town>,
-    pub units: Units,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -299,7 +271,6 @@ pub struct Alerts {
     pub in_pill: bool,
     pub codes: bool,
     pub seconds: u32,
-    pub agents: Agents,
     /// Screenshots wait in the pill for a moment, to be dragged somewhere.
     pub shots: bool,
     pub muted: Vec<String>,
@@ -315,16 +286,12 @@ pub struct Games {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Feeds {
-    pub github: String,
-    pub calendars: Vec<String>,
     pub clipboard: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Ai {
-    /// Read what T3 Code knows.
-    pub t3: bool,
     /// Read what the Claude app and Claude Code tell.
     pub claude: bool,
     pub codex: bool,
@@ -347,6 +314,7 @@ impl Default for General {
             replace_taskbar: true,
             round_windows: true,
             space_windows: true,
+            mac_buttons: true,
             win_key: true,
             alt_tab: true,
             media_keys: true,
@@ -380,7 +348,7 @@ impl Default for Bar {
         use Island::*;
         Self {
             edge: Edge::Bottom,
-            order: vec![Disk, Memory, Cpu, Status, Pill, Apps, Ai],
+            order: vec![Status, Pill, Apps, Ai],
             all_screens: true,
             apps_on: AppsOn::Everywhere,
             recent_apps: true,
@@ -392,7 +360,6 @@ impl Default for Bar {
             magnify: true,
             middle_click_closes: false,
             labels: true,
-            disk: DiskShows::Free,
             pins: None,
             hidden_apps: vec![],
             icons: BTreeMap::new(),
@@ -403,12 +370,7 @@ impl Default for Bar {
 }
 impl Default for Home {
     fn default() -> Self {
-        Self { media: true, timer: true, stash: true, todo: true, notifications: true, calendar: true, focus_minutes: 25 }
-    }
-}
-impl Default for WeatherCfg {
-    fn default() -> Self {
-        Self { town: None, units: Units::Celsius }
+        Self { media: true, stash: true, notifications: true, calendar: true }
     }
 }
 impl Default for SearchCfg {
@@ -418,7 +380,7 @@ impl Default for SearchCfg {
 }
 impl Default for Alerts {
     fn default() -> Self {
-        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, agents: Agents::Off, shots: true, muted: vec![] }
+        Self { do_not_disturb: false, in_pill: true, codes: true, seconds: 6, shots: true, muted: vec![] }
     }
 }
 impl Default for Games {
@@ -428,13 +390,13 @@ impl Default for Games {
 }
 impl Default for Feeds {
     fn default() -> Self {
-        Self { github: String::new(), calendars: vec![], clipboard: true }
+        Self { clipboard: true }
     }
 }
 
 impl Default for Ai {
     fn default() -> Self {
-        Self { t3: true, claude: true, codex: true, sources: vec![], number: Number::Fullest, count: Count::Left, detail: Detail::Rings, warn: true, accounts: BTreeMap::new() }
+        Self { claude: true, codex: true, sources: vec![], number: Number::Fullest, count: Count::Left, detail: Detail::Rings, warn: true, accounts: BTreeMap::new() }
     }
 }
 impl Ai {
@@ -471,7 +433,6 @@ impl Config {
             look: section(&t, "look"),
             bar: section(&t, "bar"),
             home: section(&t, "home"),
-            weather: section(&t, "weather"),
             search: section(&t, "search"),
             alerts: section(&t, "alerts"),
             games: section(&t, "games"),
@@ -503,7 +464,6 @@ impl Config {
             self.look.accent.clear();
         }
         self.alerts.seconds = self.alerts.seconds.clamp(2, 60);
-        self.home.focus_minutes = self.home.focus_minutes.clamp(1, 240);
     }
     pub fn load(path: &Path) -> Config {
         let Some(t) = crate::store::read(path) else { return Config::default() };
@@ -536,7 +496,6 @@ mod tests {
     fn round_trip() {
         let mut c = Config::default();
         c.bar.icons.insert("app".into(), "C:\\x.png".into());
-        c.weather.town = Some(Town { name: "Łódź".into(), region: "PL".into(), lat: 51.7, lon: 19.4 });
         c.bar.pins = Some(vec!["a".into()]);
         assert!(!Config::parse("[bar]\nall_screens = false").bar.floating_panels);
         c.bar.floating_panels = true;
@@ -573,12 +532,18 @@ mod tests {
     }
     #[test]
     fn one_bad_value_costs_one_value() {
-        let c = Config::parse("[look]\ntint = \"lots\"\nglass = \"solid\"\n[general]\nname = \"Ola\"\nsize = \"gigantic\"\n[bar]\norder = [\"cpu\", \"cpu\"]\n");
+        let c = Config::parse("[look]\ntint = \"lots\"\nglass = \"solid\"\n[general]\nname = \"Ola\"\nsize = \"gigantic\"\n[bar]\norder = [\"ai\", \"ai\"]\n");
         assert_eq!((c.look.glass, c.look.tint, c.general.name.as_str(), c.general.size), (Glass::Solid, 0.62, "Ola", Size::Normal));
         for must in [Island::Pill, Island::Apps, Island::Status] {
             assert_eq!(c.bar.order.iter().filter(|i| **i == must).count(), 1);
         }
         assert_eq!(Config::parse("not toml ["), Config::default());
+    }
+    #[test]
+    fn what_is_gone_from_older_files_costs_nothing_else() {
+        let c = Config::parse("[bar]\norder = [\"disk\", \"pill\", \"tray\", \"cpu\", \"apps\", \"status\", \"ai\"]\ndisk = \"free\"\nicon_size = 30.0\n[weather]\nunits = \"celsius\"\n[feeds]\ngithub = \"x\"\nclipboard = false\n[alerts]\nagents = \"off\"\nseconds = 10\n");
+        assert_eq!(c.bar.order, [Island::Pill, Island::Tray, Island::Apps, Island::Status, Island::Ai]);
+        assert_eq!((c.bar.icon_size, c.feeds.clipboard, c.alerts.seconds), (30.0, false, 10));
     }
     #[test]
     fn limits_count_down_unless_told_otherwise() {

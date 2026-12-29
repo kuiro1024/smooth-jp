@@ -13,4 +13,5 @@ foreach ($d in "$env:ProgramFiles\Smooth Refraction", "$env:ProgramData\SmoothRe
     if (Test-Path -LiteralPath $d) { "Still in use, delete it after a restart: $d" }
 }
 Remove-Item -LiteralPath 'HKLM:\SOFTWARE\SmoothRefraction' -Recurse -Force -ErrorAction SilentlyContinue
+Remove-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\DWM' -Name SmoothMacButtons -ErrorAction SilentlyContinue
 'Removed.'

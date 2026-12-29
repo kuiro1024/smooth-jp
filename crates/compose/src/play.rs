@@ -79,13 +79,17 @@ impl Carrier {
     }
     /// Come up from over the edge as a whole, solid all the way. If it is still going down, it turns around.
     pub fn rise(&self, down: f32, on: Option<Spring>) -> Result<()> {
+        self.lift(down, 0.0, on)
+    }
+    /// The same, but only until it is `to` below its place.
+    pub fn lift(&self, down: f32, to: f32, on: Option<Spring>) -> Result<()> {
         let hidden = self.gone.take().is_some_and(|t| Instant::now() >= t);
         put(&self.visual, h!("Offset.X"), 0.0)?;
         SIDES.iter().try_for_each(|n| put(&self.visual, n, 1.0))?;
         fade(&self.visual, None, 1.0, Duration::ZERO, Duration::ZERO)?;
         self.busy.set(None);
-        self.sink_to(hidden.then_some(down), 0.0, on);
-        go(&self.visual, h!("Offset.Y"), hidden.then_some(down), 0.0, on, Duration::ZERO)
+        self.sink_to(hidden.then_some(down), to, on);
+        go(&self.visual, h!("Offset.Y"), hidden.then_some(down), to, on, Duration::ZERO)
     }
     /// Go back down over the edge, and be gone after `time`.
     pub fn lower(&self, down: f32, on: Option<Spring>, time: Duration) -> Result<()> {

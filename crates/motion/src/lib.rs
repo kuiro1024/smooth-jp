@@ -213,6 +213,10 @@ impl Motion {
     pub fn rise(&self) -> Option<Spring> {
         self.spring(13.0, 0.9)
     }
+    /// A dock that is being pulled up keeps to the hand.
+    pub fn pull(&self) -> Option<Spring> {
+        self.spring(45.0, 1.0)
+    }
     pub fn lower(&self) -> Option<Spring> {
         self.spring(14.0, 1.0)
     }

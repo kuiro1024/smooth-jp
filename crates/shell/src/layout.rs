@@ -50,7 +50,7 @@ fn split(st: &State, sh: &Shared, ctx: &mut Ctx) -> Vec<(Island, Rect)> {
     let start = rect(SIDE, y, width(Island::Launcher), bar::TOP_H);
     out.push((Island::Launcher, start));
 
-    let mut middle: Vec<_> = [Island::Weather, Island::Pill].into_iter().map(|i| Item { kind: i, w: width(i) }).filter(|i| i.w > 0.0).collect();
+    let mut middle: Vec<_> = [Island::Pill].into_iter().map(|i| Item { kind: i, w: width(i) }).filter(|i| i.w > 0.0).collect();
     let others = st.cfg.bar.order.iter().copied().filter(|i| !i.fixed());
     let mut right: Vec<_> = others.chain([Island::Status]).map(|i| Item { kind: i, w: width(i) }).filter(|i| i.w > 0.0).collect();
     loop {

@@ -1711,6 +1711,366 @@
       "requirement": "required",
       "target": "&ResourceHelper::CreateCombinedGeometry",
       "kind": "projected_function"
+    },
+    {
+      "name": "Symbol_CBitmapSource_CreateFromBitmap",
+      "id": "CBitmapSource::Create(IWICBitmap)",
+      "bindings": [
+        {
+          "symbol_names": [
+            "public: static long __cdecl CBitmapSource::Create(struct IWICBitmap * __ptr64,struct _MARGINS const * __ptr64,class CBitmapSource * __ptr64 * __ptr64)"
+          ],
+          "min_inclusive": {
+            "build": 26100,
+            "revision": 10248
+          },
+          "max_exclusive": null
+        }
+      ],
+      "requirement": "optional",
+      "kind": "raw",
+      "type": "HRESULT (*)(IWICBitmap*, const MARGINS*, CBitmapSource**)",
+      "notes": "Wraps a whole bitmap. It leaves the source clip at +0x50 unset, so CAtlasButton cannot draw it as a glyph; clips made from it can be. Optional: without it the round caption buttons stay off. The binding starts at the revision it was checked on, so older catalog records keep their resolution contract."
+    },
+    {
+      "name": "Symbol_CBitmapSource_CreateClip",
+      "id": "CBitmapSource::Create(clip)",
+      "bindings": [
+        {
+          "symbol_names": [
+            "public: static long __cdecl CBitmapSource::Create(class CBitmapSource const * __ptr64,struct tagRECT const & __ptr64,struct _MARGINS const * __ptr64,class CBitmapSource * __ptr64 * __ptr64)"
+          ],
+          "min_inclusive": {
+            "build": 26100,
+            "revision": 10248
+          },
+          "max_exclusive": null
+        }
+      ],
+      "requirement": "optional",
+      "kind": "raw",
+      "type": "HRESULT (*)(const CBitmapSource*, const RECT*, const MARGINS*, CBitmapSource**)",
+      "notes": "A rectangle of another bitmap source. Both share one CBitmapSourceProxy, which CAtlasedRectsVisual::UpdateAtlas needs: it draws all images of a visual from the bitmap of the first one. Optional: without it the round caption buttons stay off. The binding starts at the revision it was checked on, so older catalog records keep their resolution contract."
+    },
+    {
+      "name": "Symbol_CButton_SetVisualStates_Raw",
+      "id": "CButton::SetVisualStates",
+      "bindings": [
+        {
+          "symbol_names": [
+            "public: long __cdecl CButton::SetVisualStates(class CBitmapSourceArray const & __ptr64,class CBitmapSourceArray const & __ptr64,float) __ptr64"
+          ],
+          "min_inclusive": {
+            "build": 26100,
+            "revision": 10248
+          },
+          "max_exclusive": null
+        }
+      ],
+      "requirement": "optional",
+      "kind": "raw",
+      "type": "HRESULT (*)(CButton*, const CBitmapSourceArray*, const CBitmapSourceArray*, float)",
+      "notes": "Compares both arrays with the ones the button has, copies them with a reference to every item and marks the button for redrawing if they differ. Items must not be null. Optional: without it the round caption buttons stay off. The binding starts at the revision it was checked on, so older catalog records keep their resolution contract."
+    },
+    {
+      "name": "Symbol_CButton_UpdateAtlasPositionAndSize",
+      "id": "CButton::UpdateAtlasPositionAndSize",
+      "bindings": [
+        {
+          "symbol_names": [
+            "private: void __cdecl CButton::UpdateAtlasPositionAndSize(void) __ptr64"
+          ],
+          "min_inclusive": {
+            "build": 26100,
+            "revision": 10248
+          },
+          "max_exclusive": null
+        }
+      ],
+      "requirement": "optional",
+      "kind": "raw",
+      "type": "void (*)(CButton*)",
+      "notes": "Gives the first atlas image the size of the button, and the offset 0 if the button is its parent or the offset of the button if not. Optional: without it the round caption buttons stay off. The binding starts at the revision it was checked on, so older catalog records keep their resolution contract."
+    },
+    {
+      "name": "Symbol_CTopLevelWindow3D_UpdateAnimatedResources",
+      "id": "CTopLevelWindow3D::UpdateAnimatedResources",
+      "bindings": [
+        {
+          "symbol_names": [
+            "private: long __cdecl CTopLevelWindow3D::UpdateAnimatedResources(void) __ptr64"
+          ],
+          "min_inclusive": {
+            "build": 26100,
+            "revision": 10248
+          },
+          "max_exclusive": null
+        }
+      ],
+      "requirement": "optional",
+      "kind": "raw",
+      "type": "HRESULT (*)(CTopLevelWindow3D*)",
+      "notes": "Keeps the round caption buttons at their size while DWM stretches a window (maximize, restore, snap). Optional: without it they stretch along. The binding starts at the revision it was checked on."
+    },
+    {
+      "name": "Symbol_CTopLevelWindow3D_ReleaseSceneObjects",
+      "id": "CTopLevelWindow3D::ReleaseSceneObjects",
+      "bindings": [
+        {
+          "symbol_names": [
+            "private: void __cdecl CTopLevelWindow3D::ReleaseSceneObjects(void) __ptr64"
+          ],
+          "min_inclusive": {
+            "build": 26100,
+            "revision": 10248
+          },
+          "max_exclusive": null
+        }
+      ],
+      "requirement": "optional",
+      "kind": "raw",
+      "type": "void (*)(CTopLevelWindow3D*)",
+      "notes": "Keeps the round caption buttons at their size while DWM stretches a window (maximize, restore, snap). Optional: without it they stretch along. The binding starts at the revision it was checked on."
+    },
+    {
+      "name": "Symbol_CTopLevelWindow_OnWindowSizeUpdated",
+      "id": "CTopLevelWindow::OnWindowSizeUpdated",
+      "bindings": [
+        {
+          "symbol_names": [
+            "public: long __cdecl CTopLevelWindow::OnWindowSizeUpdated(void) __ptr64"
+          ],
+          "min_inclusive": {
+            "build": 26100,
+            "revision": 10248
+          },
+          "max_exclusive": null
+        }
+      ],
+      "requirement": "optional",
+      "kind": "raw",
+      "type": "HRESULT (*)(CTopLevelWindow*)",
+      "notes": "Keeps the round caption buttons of store apps at the right edge while the window is resized. Optional: without it they follow the window from outside. The binding starts at the revision it was checked on."
+    },
+    {
+      "name": "Symbol_AnimatedTransitionVisualWrapper_Construct",
+      "id": "AnimatedTransitionVisualWrapper::AnimatedTransitionVisualWrapper",
+      "bindings": [
+        {
+          "symbol_names": [
+            "public: __cdecl winrt::Udwm::Transitions::implementation::AnimatedTransitionVisualWrapper::AnimatedTransitionVisualWrapper(class CTopLevelWindow3D * __ptr64) __ptr64"
+          ],
+          "min_inclusive": {
+            "build": 26100,
+            "revision": 10248
+          },
+          "max_exclusive": null
+        }
+      ],
+      "requirement": "optional",
+      "kind": "raw",
+      "type": "void* (*)(void*, CTopLevelWindow3D*)",
+      "notes": "Keeps the round caption buttons at their size while DWM stretches a window (maximize, restore, snap). Optional: without it they stretch along. The binding starts at the revision it was checked on."
+    },
+    {
+      "name": "Symbol_CSolidRectangleVisual_Create",
+      "id": "CSolidRectangleVisual::Create",
+      "bindings": [
+        {
+          "symbol_names": [
+            "public: static long __cdecl CSolidRectangleVisual::Create(class CSolidRectangleVisual * __ptr64 * __ptr64)"
+          ],
+          "min_inclusive": {
+            "build": 26100,
+            "revision": 10248
+          },
+          "max_exclusive": null
+        }
+      ],
+      "requirement": "optional",
+      "kind": "raw",
+      "type": "HRESULT (*)(CVisual**)",
+      "notes": "Keeps the round caption buttons at their size while DWM stretches a window (maximize, restore, snap). Optional: without it they stretch along. The binding starts at the revision it was checked on."
+    },
+    {
+      "name": "Symbol_CAtlasedRectsVisual_Create",
+      "id": "CAtlasedRectsVisual::Create",
+      "bindings": [
+        {
+          "symbol_names": [
+            "public: static long __cdecl CAtlasedRectsVisual::Create(class CAtlasedRectsVisual * __ptr64 * __ptr64)"
+          ],
+          "min_inclusive": {
+            "build": 26100,
+            "revision": 10248
+          },
+          "max_exclusive": null
+        }
+      ],
+      "requirement": "optional",
+      "kind": "raw",
+      "type": "HRESULT (*)(CAtlasedRectsVisual**)",
+      "notes": "Keeps the round caption buttons at their size while DWM stretches a window (maximize, restore, snap). Optional: without it they stretch along. The binding starts at the revision it was checked on."
+    },
+    {
+      "name": "Symbol_CAtlasedImage_Create",
+      "id": "CAtlasedImage::Create",
+      "bindings": [
+        {
+          "symbol_names": [
+            "public: static long __cdecl CAtlasedImage::Create(class CAtlasedImage * __ptr64 * __ptr64)"
+          ],
+          "min_inclusive": {
+            "build": 26100,
+            "revision": 10248
+          },
+          "max_exclusive": null
+        }
+      ],
+      "requirement": "optional",
+      "kind": "raw",
+      "type": "HRESULT (*)(CAtlasedImage**)",
+      "notes": "Keeps the round caption buttons at their size while DWM stretches a window (maximize, restore, snap). Optional: without it they stretch along. The binding starts at the revision it was checked on."
+    },
+    {
+      "name": "Symbol_CAtlasedImage_SetBitmapSource",
+      "id": "CAtlasedImage::SetBitmapSource",
+      "bindings": [
+        {
+          "symbol_names": [
+            "public: void __cdecl CAtlasedImage::SetBitmapSource(class CBitmapSource * __ptr64) __ptr64"
+          ],
+          "min_inclusive": {
+            "build": 26100,
+            "revision": 10248
+          },
+          "max_exclusive": null
+        }
+      ],
+      "requirement": "optional",
+      "kind": "raw",
+      "type": "void (*)(CAtlasedImage*, CBitmapSource*)",
+      "notes": "Keeps the round caption buttons at their size while DWM stretches a window (maximize, restore, snap). Optional: without it they stretch along. The binding starts at the revision it was checked on."
+    },
+    {
+      "name": "Symbol_CAtlasedImage_SetSize",
+      "id": "CAtlasedImage::SetSize",
+      "bindings": [
+        {
+          "symbol_names": [
+            "public: void __cdecl CAtlasedImage::SetSize(struct tagSIZE const & __ptr64) __ptr64"
+          ],
+          "min_inclusive": {
+            "build": 26100,
+            "revision": 10248
+          },
+          "max_exclusive": null
+        }
+      ],
+      "requirement": "optional",
+      "kind": "raw",
+      "type": "void (*)(CAtlasedImage*, const SIZE*)",
+      "notes": "Keeps the round caption buttons at their size while DWM stretches a window (maximize, restore, snap). Optional: without it they stretch along. The binding starts at the revision it was checked on."
+    },
+    {
+      "name": "Symbol_CAtlasedImage_SetOffset",
+      "id": "CAtlasedImage::SetOffset",
+      "bindings": [
+        {
+          "symbol_names": [
+            "public: void __cdecl CAtlasedImage::SetOffset(struct tagPOINT const & __ptr64) __ptr64"
+          ],
+          "min_inclusive": {
+            "build": 26100,
+            "revision": 10248
+          },
+          "max_exclusive": null
+        }
+      ],
+      "requirement": "optional",
+      "kind": "raw",
+      "type": "void (*)(CAtlasedImage*, const POINT*)",
+      "notes": "Keeps the round caption buttons at their size while DWM stretches a window (maximize, restore, snap). Optional: without it they stretch along. The binding starts at the revision it was checked on."
+    },
+    {
+      "name": "Symbol_CAtlasedImage_SetOpacity",
+      "id": "CAtlasedImage::SetOpacity",
+      "bindings": [
+        {
+          "symbol_names": [
+            "public: void __cdecl CAtlasedImage::SetOpacity(float) __ptr64"
+          ],
+          "min_inclusive": {
+            "build": 26100,
+            "revision": 10248
+          },
+          "max_exclusive": null
+        }
+      ],
+      "requirement": "optional",
+      "kind": "raw",
+      "type": "void (*)(CAtlasedImage*, float)",
+      "notes": "Keeps the round caption buttons at their size while DWM stretches a window (maximize, restore, snap). Optional: without it they stretch along. The binding starts at the revision it was checked on."
+    },
+    {
+      "name": "Symbol_CVisual_SetOffset_Raw",
+      "id": "CVisual::SetOffset",
+      "bindings": [
+        {
+          "symbol_names": [
+            "public: void __cdecl CVisual::SetOffset(struct tagPOINT const * __ptr64) __ptr64"
+          ],
+          "min_inclusive": {
+            "build": 26100,
+            "revision": 10248
+          },
+          "max_exclusive": null
+        }
+      ],
+      "requirement": "optional",
+      "kind": "raw",
+      "type": "void (*)(CVisual*, const POINT*)",
+      "notes": "Keeps the round caption buttons at their size while DWM stretches a window (maximize, restore, snap). Optional: without it they stretch along. The binding starts at the revision it was checked on."
+    },
+    {
+      "name": "Symbol_CVisual_SetOpacity_Raw",
+      "id": "CVisual::SetOpacity",
+      "bindings": [
+        {
+          "symbol_names": [
+            "public: virtual void __cdecl CVisual::SetOpacity(double) __ptr64"
+          ],
+          "min_inclusive": {
+            "build": 26100,
+            "revision": 10248
+          },
+          "max_exclusive": null
+        }
+      ],
+      "requirement": "optional",
+      "kind": "raw",
+      "type": "void (*)(CVisual*, double)",
+      "notes": "Keeps the round caption buttons at their size while DWM stretches a window (maximize, restore, snap). Optional: without it they stretch along. The binding starts at the revision it was checked on."
+    },
+    {
+      "name": "Symbol_CVisual_UpdateOpacity_Raw",
+      "id": "CVisual::UpdateOpacity",
+      "bindings": [
+        {
+          "symbol_names": [
+            "public: virtual long __cdecl CVisual::UpdateOpacity(void) __ptr64"
+          ],
+          "min_inclusive": {
+            "build": 26100,
+            "revision": 10248
+          },
+          "max_exclusive": null
+        }
+      ],
+      "requirement": "optional",
+      "kind": "raw",
+      "type": "HRESULT (*)(CVisual*)",
+      "notes": "Keeps the round caption buttons at their size while DWM stretches a window (maximize, restore, snap). Optional: without it they stretch along. The binding starts at the revision it was checked on."
     }
   ],
   "layouts": [
@@ -4425,6 +4785,32 @@
         }
       ],
       "notes": "CGraphicsDeviceManager::InitializeGraphicsDevice\nD2D1CreateFactory → stores D2D device at this + N"
+    },
+    {
+      "name": "CVisual_GetInsetFromParent",
+      "id": "CVisual_GetInsetFromParent",
+      "kind": "field",
+      "type": "MARGINS",
+      "cases": [
+        {
+          "offset": "80",
+          "otherwise": true
+        }
+      ],
+      "notes": "CVisual::SetInsetFromParent stores its argument here and CVisual::SetInsetFromParentRight writes cxRightWidth. Verified on uDWM 26100.10248; only used together with the optional symbols that start at that revision."
+    },
+    {
+      "name": "CAtlasedImage_GetBitmapSource",
+      "id": "CAtlasedImage_GetBitmapSource",
+      "kind": "field",
+      "type": "CBitmapSource*",
+      "cases": [
+        {
+          "offset": "72",
+          "otherwise": true
+        }
+      ],
+      "notes": "CAtlasedImage::SetBitmapSource stores the background picture here. Verified on uDWM 26100.10248; only used together with the optional symbols that start at that revision."
     }
   ],
   "notes": [

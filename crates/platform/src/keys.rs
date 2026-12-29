@@ -410,14 +410,44 @@ pub fn start(post: Post<Key>) {
         let h = SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook), None, 0);
         THREAD.store(GetCurrentThreadId(), Relaxed);
         let _ = tx.send(());
+        let mut h = h.ok();
+        SetTimer(None, 0, FRESH, None);
         let mut m = MSG::default();
-        while GetMessageW(&mut m, None, 0, 0).as_bool() {}
-        if let Ok(h) = h {
+        while GetMessageW(&mut m, None, 0, 0).as_bool() {
+            let lost = m.message == AGAIN;
+            // Not in the middle of a shortcut: what is held down has to be let go of by the same hook.
+            if !lost && (m.message != WM_TIMER || busy() || STATE.with_borrow(|(m, _)| m.win || m.alt)) {
+                continue;
+            }
+            if lost {
+                STATE.with_borrow_mut(|(m, _)| *m = Machine::default());
+            }
+            // The new one first, so that no key slips through in between.
+            if let Ok(new) = SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook), None, 0) {
+                if let Some(old) = h.replace(new) {
+                    let _ = UnhookWindowsHookEx(old);
+                }
+            }
+        }
+        if let Some(h) = h {
             let _ = UnhookWindowsHookEx(h);
         }
         THREAD.store(0, Relaxed);
     });
     let _ = rx.recv_timeout(std::time::Duration::from_secs(2));
+}
+/// Windows drops a hook that was once too slow, as on a computer that is very busy, and tells nobody. Then every key goes
+/// past us, and Win opens the Start menu of Windows. So the hook is put in anew this often, in milliseconds.
+const FRESH: u32 = 30_000;
+const AGAIN: u32 = WM_APP + 1;
+/// A key got past the hook: put it in anew at once.
+pub fn again() {
+    let t = THREAD.load(Relaxed);
+    if t != 0 {
+        unsafe {
+            let _ = PostThreadMessageW(t, AGAIN, WPARAM(0), LPARAM(0));
+        }
+    }
 }
 /// Remove the hook entirely.
 pub fn stop() {

@@ -78,6 +78,7 @@
     <ClCompile Include="Architecture\Legacy\GlassFrameEnhancer.cpp" />
     <ClCompile Include="Architecture\Legacy\GlassFrameHandler.cpp" />
     <ClCompile Include="Architecture\Legacy\GlassIntegrity.cpp" />
+    <ClCompile Include="Architecture\Legacy\MacButtonHandler.cpp" />
     <ClCompile Include="Architecture\Legacy\GlassKernel.cpp" />
     <ClCompile Include="Architecture\Legacy\GlassReflectionBrush.cpp" />
     <ClCompile Include="Architecture\Legacy\GlassReflectionHandler.cpp" />

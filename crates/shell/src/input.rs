@@ -88,14 +88,14 @@ impl App {
     fn at_the_edge(&mut self, n: usize) {
         // What is full screen has the edge to itself: a video has buttons there, and in a game the
         // pointer goes anywhere without being seen.
-        if self.screens[n].side == Side::Here || self.waiting(Tick::Reveal) || self.covered.contains(&self.screens[n].m.id) {
+        if self.screens[n].side == Side::Here || self.pull.is_some() || self.waiting(Tick::Reveal) || self.covered.contains(&self.screens[n].m.id) {
             return;
         }
         // While the bar is away, a panel in the middle of the screen hears the pointer too.
         if !self.at_edge(&self.screens[n]) {
             return;
         }
-        self.after(Tick::Reveal, 30);
+        self.pull(n);
     }
     fn moved(&mut self, h: isize, sx: i32, sy: i32) {
         let Some(n) = self.index(h) else { return };
@@ -466,6 +466,10 @@ impl App {
                     return;
                 }
                 let at = At { monitor, slot, from, x, y };
+                if slot == Slot::Bar(Island::Apps) && button != Button::Right {
+                    // It has done what it was called for, and goes when the pointer does.
+                    self.served();
+                }
                 match button {
                     Button::Left => self.act(spot.act, at),
                     Button::Right => {
@@ -849,7 +853,6 @@ impl App {
                 self.later(Tick::Files, 120);
                 self.dirty |= topic::SEARCH;
             }
-            Field::Town => self.later(Tick::Towns, 350),
             Field::Filter => self.filter_switcher(),
             Field::Clips => self.first_clip(),
             _ => {}

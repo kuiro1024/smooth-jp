@@ -11,6 +11,7 @@
 #include "uDwmProjection.hpp"
 #include "dwmcoreProjection.hpp"
 #include "GlassEngine.hpp"
+#include "MacButtonHandler.hpp"
 
 #ifndef _DEBUG
 #pragma optimize("s", on)
@@ -84,6 +85,10 @@ LRESULT CALLBACK OpenGlass::DwmNotificationWndProc(HWND hWnd, UINT uMsg, WPARAM 
 		}
 		case WM_DWMCOLORIZATIONCOLORCHANGED: // accent color changed
 		{
+			if (wParam == MacButtonHandler::c_pinRequest)
+			{
+				return MacButtonHandler::Pin(reinterpret_cast<HWND>(lParam));
+			}
 			GlassEngine::Update(GlassEngine::UpdateType::Backdrop);
 			break;
 		}

@@ -21,6 +21,7 @@
     <ClInclude Include="$(MSBuildThisFileDirectory)Buffer2D.hpp"><Link>Header Files\Buffer2D.hpp</Link></ClInclude>
     <ClInclude Include="$(MSBuildThisFileDirectory)ButtonGlowHandler.hpp"><Link>Header Files\ButtonGlowHandler.hpp</Link></ClInclude>
     <ClInclude Include="$(MSBuildThisFileDirectory)CaptionMetricsTweaker.hpp"><Link>Header Files\CaptionMetricsTweaker.hpp</Link></ClInclude>
+    <ClInclude Include="$(MSBuildThisFileDirectory)MacButtonHandler.hpp"><Link>Header Files\MacButtonHandler.hpp</Link></ClInclude>
     <ClInclude Include="$(MSBuildThisFileDirectory)CaptionTextHandler.hpp"><Link>Header Files\CaptionTextHandler.hpp</Link></ClInclude>
     <ClInclude Include="$(MSBuildThisFileDirectory)cpprt.hpp"><Link>Header Files\cpprt.hpp</Link></ClInclude>
     <ClInclude Include="$(MSBuildThisFileDirectory)CustomThemeAtlasLoader.hpp"><Link>Header Files\CustomThemeAtlasLoader.hpp</Link></ClInclude>

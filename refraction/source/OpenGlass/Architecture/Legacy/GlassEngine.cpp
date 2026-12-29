@@ -13,6 +13,7 @@
 #include "WindowMotionHandler.hpp"
 #include "GlassRenderer.hpp"
 #include "GlassIntegrity.hpp"
+#include "MacButtonHandler.hpp"
 #include "CustomThemeAtlasLoader.hpp"
 #include "GlassService.hpp"
 #include "SystemSettings.hpp"
@@ -87,6 +88,7 @@ void GlassEngine::Update(UpdateType type, bool redrawNow)
 		GlassRenderer::Update(type);
 
 		AccentOverrider::Update(type);
+		MacButtonHandler::Update(type);
 		if (redrawNow)
 		{
 			GlassKernel::RedrawAllTopLevelWindow(false);
@@ -102,6 +104,7 @@ void GlassEngine::Startup()
 	// wait for compositor thread to be idle before starting up,
 	// to avoid racing with it and causing potential deadlock or other issues
 	LOG_IF_FAILED(DwmFlush());
+	MacButtonHandler::Prepare();
 
 	HookHelper::GetHookRundown().Open();
 	{
@@ -112,6 +115,7 @@ void GlassEngine::Startup()
 		{
 			const auto lock = wil::EnterCriticalSection(uDWM::CDesktopManager::s_csDwmInstance);
 			AccentOverrider::Startup();
+			MacButtonHandler::Startup();
 			transaction.Commit();
 			GlassKernel::RedrawAllTopLevelWindow(true);
 		}
@@ -130,6 +134,7 @@ void GlassEngine::Shutdown()
 
 	{
 		HookHelper::HookTransaction transaction{ HookHelper::HookMode::Remove };
+		MacButtonHandler::Shutdown();
 		AccentOverrider::Shutdown();
 		GlassRenderer::Shutdown();
 		GlassIntegrity::Shutdown();
@@ -145,6 +150,7 @@ void GlassEngine::Shutdown()
 	{
 		const auto lock = wil::EnterCriticalSection(uDWM::CDesktopManager::s_csDwmInstance);
 		AccentOverrider::Cleanup();
+		MacButtonHandler::Cleanup();
 	}
 
 

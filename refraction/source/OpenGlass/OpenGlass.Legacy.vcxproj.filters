@@ -35,6 +35,7 @@
     <ClCompile Include="Architecture\Legacy\GlassFrameEnhancer.cpp"><Filter>Architecture\Legacy\Source Files</Filter></ClCompile>
     <ClCompile Include="Architecture\Legacy\GlassFrameHandler.cpp"><Filter>Architecture\Legacy\Source Files</Filter></ClCompile>
     <ClCompile Include="Architecture\Legacy\GlassIntegrity.cpp"><Filter>Architecture\Legacy\Source Files</Filter></ClCompile>
+    <ClCompile Include="Architecture\Legacy\MacButtonHandler.cpp"><Filter>Architecture\Legacy\Source Files</Filter></ClCompile>
     <ClCompile Include="Architecture\Legacy\GlassKernel.cpp"><Filter>Architecture\Legacy\Source Files</Filter></ClCompile>
     <ClCompile Include="Architecture\Legacy\GlassReflectionBrush.cpp"><Filter>Architecture\Legacy\Source Files</Filter></ClCompile>
     <ClCompile Include="Architecture\Legacy\GlassReflectionHandler.cpp"><Filter>Architecture\Legacy\Source Files</Filter></ClCompile>

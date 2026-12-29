@@ -14,6 +14,7 @@ use windows::Win32::Graphics::Dwm::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Storage::EnhancedStorage::*;
 use windows::Win32::Storage::Packaging::Appx::GetApplicationUserModelId;
+use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
 use windows::Win32::System::Registry::HKEY_CURRENT_USER;
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::Accessibility::*;
@@ -489,6 +490,30 @@ pub fn shell_overlay(h: isize) -> bool {
     }
 }
 
+/// Whether what is at this place of the desktop belongs to this program.
+pub fn ours_at(x: i32, y: i32) -> bool {
+    let mut p = 0;
+    unsafe {
+        GetWindowThreadProcessId(WindowFromPoint(POINT { x, y }), Some(&mut p));
+        p == GetCurrentProcessId()
+    }
+}
+
+/// Whether what is in front may be the Start menu of Windows. The keyboard goes to the search inside of it, which is a
+/// program of its own and also opens without Start.
+pub fn maybe_native_start(h: isize) -> bool {
+    let mut p = 0;
+    unsafe { GetWindowThreadProcessId(hwnd(h), Some(&mut p)) };
+    p != 0 && is_native_start(&process_path(p).unwrap_or_default())
+}
+fn is_native_start(exe: &str) -> bool {
+    ["StartMenuExperienceHost", "SearchHost"].iter().any(|n| file_stem(exe).eq_ignore_ascii_case(n))
+}
+/// Whether the Start menu of Windows is to be seen. It says so a moment after it has the keyboard.
+pub fn native_start_shown() -> bool {
+    unsafe { CoCreateInstance::<_, IAppVisibility>(&AppVisibility, None, CLSCTX_ALL).and_then(|v| v.IsLauncherVisible()).is_ok_and(|v| v.as_bool()) }
+}
+
 /// Windows itself says a full-screen game is running.
 pub fn game_running() -> bool {
     unsafe { SHQueryUserNotificationState().is_ok_and(|s| s == QUNS_RUNNING_D3D_FULL_SCREEN) }
@@ -846,6 +871,13 @@ mod tests {
         assert!(overlay_style(WS_EX_NOACTIVATE));
         assert!(!overlay_style(WS_EX_TOOLWINDOW));
         assert!(!overlay_style(WS_EX_TOPMOST));
+    }
+    #[test]
+    fn only_the_start_menu_of_windows_is_replaced() {
+        assert!(is_native_start(r"C:\Windows\SystemApps\Microsoft.Windows.StartMenuExperienceHost_cw5n1h2txyewy\StartMenuExperienceHost.exe"));
+        assert!(is_native_start(r"C:\Windows\SystemApps\MicrosoftWindows.Client.CBS_cw5n1h2txyewy\SearchHost.exe"));
+        assert!(!is_native_start(r"C:\Windows\SystemApps\ShellExperienceHost_cw5n1h2txyewy\ShellExperienceHost.exe"));
+        assert!(!is_native_start(""));
     }
     #[test]
     fn shell_overlay_identifies_windows_start_and_excludes_desktop_and_apps() {

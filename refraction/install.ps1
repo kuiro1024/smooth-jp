@@ -20,5 +20,7 @@ Invoke-Tool icacls.exe "$data\symbols" /inheritance:r /grant:r @base '*S-1-5-32-
 Invoke-Tool icacls.exe "$data\dumps" /inheritance:r /grant:r @base '*S-1-5-90-0:(OI)(CI)M'
 $start = if ($Auto) { 'Automatic' } else { 'Manual' }
 New-Service -Name $name -BinaryPathName "`"$app\OpenGlassHost.exe`"" -DisplayName 'Smooth refraction' -Description 'Lets the glass of Smooth bend what is behind it.' -StartupType $start | Out-Null
+# The helper draws the round window buttons as well while Smooth runs and wants them. Off without this value.
+Set-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\DWM' -Name SmoothMacButtons -Value 1 -Type DWord
 Start-Service $name
 Get-Service $name

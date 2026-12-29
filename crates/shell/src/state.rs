@@ -1,24 +1,21 @@
 //! Everything the interface can show, and everything it can ask for.
 use smooth_compose::Bitmap;
-use smooth_core::agents::{Agent, Phase};
 use smooth_core::color::{Color, Palette};
-use smooth_core::config::{Agents, AppsOn, Config, Island};
+use smooth_core::config::{AppsOn, Config, Island};
 use smooth_core::date::{minutes, Date};
 use smooth_core::edit::TextBox;
-use smooth_core::feeds::{Town, Weather};
-use smooth_core::ics::Event;
 use smooth_core::release::{Release, Version};
 use smooth_core::stash::{Sort, Stash};
-use smooth_core::store::{OwnEvent, ScreenTime, Todo};
+use smooth_core::store::OwnEvent;
 use smooth_core::tasks::Task;
 use smooth_core::usage::Plan;
 use smooth_platform as os;
 use smooth_platform::image::Pixels;
 use std::cell::RefCell;
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Instant;
 
 /// Something that can be shown in a piece of glass.
 #[derive(Clone, Debug, PartialEq)]
@@ -38,7 +35,6 @@ pub enum What {
     Switcher,
     Quick(Quick),
     Widget(Island),
-    Weather,
     /// The windows of one app.
     Windows(String),
     /// One of them, taken from there by the pointer.
@@ -88,12 +84,11 @@ pub enum Page {
     Alerts,
     Keys,
     Ai,
-    Feeds,
     Privacy,
     About,
 }
 impl Page {
-    pub const ALL: [Page; 11] = [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Feeds, Page::Privacy, Page::About];
+    pub const ALL: [Page; 10] = [Page::General, Page::Look, Page::Bar, Page::Home, Page::Search, Page::Alerts, Page::Keys, Page::Ai, Page::Privacy, Page::About];
 }
 
 /// What an app is for.
@@ -111,20 +106,14 @@ pub enum AppSort {
 pub enum Tab {
     #[default]
     Stash,
-    Todo,
     Notes,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Field {
     Search,
-    Todo,
     Agenda,
-    Timer,
     WifiPassword,
-    Town,
-    Github,
-    Calendar,
     /// A file or address with limits.
     Limits,
     Name,
@@ -194,10 +183,6 @@ pub enum Act {
     ShowDesktop,
     CloseWindow(isize),
     Media(os::media::Cmd),
-    Timer(i64),
-    Focus,
-    TimerPause,
-    TimerStop,
     Tab(Tab),
     Apps(Option<AppSort>),
     /// Copy it and put it where the user was writing.
@@ -209,11 +194,7 @@ pub enum Act {
     Sort(Sort),
     /// Draw on a picture.
     Edit(String),
-    TodoDone(usize),
-    TodoDelete(usize),
     NoteOpen(u32),
-    /// Show a thread of T3 Code.
-    Agent(String),
     NoteDismiss(u32),
     /// One of its buttons.
     NotePress(u32, usize),
@@ -240,12 +221,9 @@ pub enum Act {
     Plan(u128),
     Tray(usize),
     TrayMenu(usize),
-    Wallpaper(String),
-    ScreenDay(i64),
     Url(String),
     Reveal(String),
     Copy(String),
-    Town(Town),
     Set(Change),
     Autostart(bool),
     Claude(Claude),
@@ -276,19 +254,6 @@ pub struct Hit {
     pub score: i32,
 }
 
-#[derive(Clone, Debug)]
-pub struct Timer {
-    pub total: i64,
-    pub ends: Instant,
-    pub paused: Option<Duration>,
-    pub focus: bool,
-}
-impl Timer {
-    pub fn left(&self) -> Duration {
-        self.paused.unwrap_or_else(|| self.ends.saturating_duration_since(Instant::now()))
-    }
-}
-
 /// Something the pill says for a few seconds.
 #[derive(Clone, Debug)]
 pub struct Toast {
@@ -301,8 +266,6 @@ pub struct Toast {
 pub enum To {
     /// Whoever sent it.
     Sender,
-    /// A thread of T3 Code.
-    Thread(String),
     Update,
 }
 
@@ -355,12 +318,9 @@ pub struct Shot {
 /// What the pill is showing while closed; the first that applies.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Pill {
-    /// Agents that wait or work, when there is nothing else to tell.
-    Agents,
     Volume,
     Shot,
     Code,
-    Timer,
     Media,
     /// When it starts, and its title.
     Next(i64, String),
@@ -407,40 +367,25 @@ pub struct State {
     pub plans: Vec<os::power::Plan>,
     pub in_use: os::privacy::InUse,
 
-    pub stats: os::stats::Stats,
-    pub cpu: VecDeque<f32>,
-    pub traffic: VecDeque<(f32, f32)>,
-    pub top: Vec<os::stats::Process>,
-
     pub notes: Vec<os::notify::Note>,
     pub notes_denied: bool,
     pub toast: Option<Toast>,
-    /// The threads of T3 Code, once they are known.
-    pub agents: Option<Vec<Agent>>,
     pub code: Option<Code>,
     pub shot: Option<Shot>,
     pub volume_until: Option<Instant>,
     pub tray: Vec<os::tray::Icon>,
 
-    pub weather: Option<Weather>,
-    pub towns: Vec<Town>,
-    pub events: Vec<Event>,
     pub own: Vec<OwnEvent>,
-    pub todos: Vec<Todo>,
     pub stash: Stash,
-    pub screen: ScreenTime,
     pub accounts: Vec<Plan>,
     pub found: crate::jobs::Found,
-    pub github: Vec<(Date, u8, u32)>,
     pub update: Update,
     pub wallpaper: Option<Rc<Bitmap>>,
-    pub wallpapers: Vec<String>,
     pub recent: Vec<(String, String)>,
     /// Apps, the one opened last first.
     pub used: Vec<String>,
     /// How many things are in the Recycle Bin.
     pub bin: u64,
-    pub timer: Option<Timer>,
 
     // The interface itself.
     pub tab: Tab,
@@ -456,7 +401,6 @@ pub struct State {
     pub sort: Sort,
     /// Which of them, in search, in that list and in the switcher.
     pub selected: usize,
-    pub screen_day: i64,
     pub wifi_ask: Option<String>,
     pub switch: Vec<isize>,
     pub monitor: isize,
@@ -488,7 +432,6 @@ impl State {
             names: Default::default(),
             active: 0,
             attention: Default::default(),
-            agents: None,
             tasks: vec![],
             order: vec![],
             taskbar_pins: vec![],
@@ -507,10 +450,6 @@ impl State {
             mode: None,
             plans: vec![],
             in_use: Default::default(),
-            stats: Default::default(),
-            cpu: Default::default(),
-            traffic: Default::default(),
-            top: vec![],
             notes: vec![],
             notes_denied: false,
             toast: None,
@@ -518,23 +457,15 @@ impl State {
             shot: None,
             volume_until: None,
             tray: vec![],
-            weather: None,
-            towns: vec![],
-            events: vec![],
             own: vec![],
-            todos: vec![],
             stash: Default::default(),
-            screen: Default::default(),
             accounts: vec![],
             found: Default::default(),
-            github: vec![],
             update: Update::default(),
             wallpaper: None,
-            wallpapers: vec![],
             recent: vec![],
             used: vec![],
             bin: 0,
-            timer: None,
             tab: Tab::Stash,
             sort_of_app: None,
             day: Date::of(now),
@@ -545,7 +476,6 @@ impl State {
             clips: vec![],
             sort: Sort::All,
             selected: 0,
-            screen_day: 0,
             wifi_ask: None,
             switch: vec![],
             monitor: 0,
@@ -657,56 +587,31 @@ impl State {
             Pill::Shot
         } else if self.code.as_ref().is_some_and(|c| c.until > now) {
             Pill::Code
-        } else if self.timer.is_some() {
-            Pill::Timer
         } else if self.track.as_ref().is_some_and(|t| t.playing) {
             Pill::Media
         } else if let Some((start, title)) = self.next_event() {
             Pill::Next(start, title.into())
-        } else if !self.busy_agents().is_empty() {
-            Pill::Agents
         } else if self.track.is_some() {
             Pill::Media
         } else {
             Pill::Idle
         }
     }
-    /// T3 Code, if it is installed.
-    pub fn t3(&self) -> Option<&os::apps::App> {
-        self.apps.iter().find(|a| a.name.starts_with("T3 Code"))
-    }
-    /// The agents that wait for the user, or else those at work, if that is of interest.
-    pub fn busy_agents(&self) -> Vec<&Agent> {
-        let all = || self.agents.iter().flatten();
-        let waiting: Vec<_> = all().filter(|a| a.phase.waits()).collect();
-        if waiting.is_empty() && self.cfg.alerts.agents == Agents::All {
-            all().filter(|a| a.phase == Phase::Working).collect()
-        } else {
-            waiting
-        }
-    }
     /// Does a program want the user?
     pub fn alert(&self, t: &Task) -> bool {
-        t.windows.iter().any(|w| self.attention.contains(w)) || !t.windows.is_empty() && self.t3().is_some_and(|a| a.id == t.id) && self.agents.iter().flatten().any(|a| a.phase.waits())
+        t.windows.iter().any(|w| self.attention.contains(w))
     }
-    /// The first event starting within the hour, own ones included.
+    /// The first event starting within the hour.
     fn next_event(&self) -> Option<(i64, &str)> {
-        let events = self.events.iter().filter(|e| !e.all_day).map(|e| (e.start, e.title.as_str()));
         // Without a time they are kept at midnight.
         let own = self.own.iter().filter(|e| minutes(e.start) != 0).map(|e| (e.start, e.title.as_str()));
-        events.chain(own).filter(|e| (self.now - 300..=self.now + 3600).contains(&e.0)).min_by_key(|e| e.0)
+        own.filter(|e| (self.now - 300..=self.now + 3600).contains(&e.0)).min_by_key(|e| e.0)
     }
-    /// Events of one day, own ones included, in order: start, end, title, place, index of an own event.
-    pub fn agenda(&self, day: Date) -> Vec<(i64, i64, String, String, Option<usize>)> {
+    /// Events of one day in order, each with its place among all.
+    pub fn agenda(&self, day: Date) -> Vec<(usize, &OwnEvent)> {
         let (a, b) = (day.at(0), day.add(1).at(0));
-        let mut v: Vec<_> = self
-            .events
-            .iter()
-            .filter(|e| e.start < b && e.end.max(e.start + 1) > a)
-            .map(|e| (if e.all_day { a } else { e.start }, if e.all_day { b } else { e.end }, e.title.clone(), e.place.clone(), None))
-            .collect();
-        v.extend(self.own.iter().enumerate().filter(|(_, e)| e.start >= a && e.start < b).map(|(i, e)| (e.start, e.start, e.title.clone(), String::new(), Some(i))));
-        v.sort_by(|a, b| a.0.cmp(&b.0).then(a.2.cmp(&b.2)));
+        let mut v: Vec<_> = self.own.iter().enumerate().filter(|(_, e)| e.start >= a && e.start < b).collect();
+        v.sort_by(|a, b| a.1.start.cmp(&b.1.start).then(a.1.title.cmp(&b.1.title)));
         v
     }
     pub fn unread(&self) -> usize {
@@ -756,17 +661,6 @@ mod tests {
         assert_eq!(shown(&st, 1), "pin0 a2 b1");
     }
     #[test]
-    fn a_holiday_lasts_all_day() {
-        let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
-        let d = Date::new(2026, 12, 24);
-        st.events = vec![Event { title: "Holiday".into(), place: String::new(), start: d.at(0), end: d.add(2).at(0), all_day: true }];
-        for day in [d, d.add(1)] {
-            let v = st.agenda(day);
-            assert_eq!((v.len(), v[0].0, v[0].1), (1, day.at(0), day.add(1).at(0)));
-        }
-        assert!(st.agenda(d.add(2)).is_empty());
-    }
-    #[test]
     fn the_pill_shows_events_of_your_own() {
         let mut st = State::new(Config::default(), os::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None });
         let d = Date::new(2026, 12, 24);
@@ -774,8 +668,6 @@ mod tests {
         st.now = d.at(14 * 60 + 30);
         st.own = vec![own("Later", d.at(16 * 60)), own("Dentist", d.at(15 * 60))];
         assert_eq!(st.pill(), Pill::Next(d.at(15 * 60), "Dentist".into()));
-        st.events = vec![Event { title: "Call".into(), place: String::new(), start: d.at(14 * 60 + 45), end: d.at(15 * 60), all_day: false }];
-        assert_eq!(st.pill(), Pill::Next(d.at(14 * 60 + 45), "Call".into()));
         // A notification is on one screen, and the pill goes on with what it had.
         use smooth_platform::notify::Note;
         let note = Note { id: 1, app: "Mail".into(), aumid: String::new(), title: "Hi".into(), body: String::new(), at: 0, face: None, link: None, buttons: vec![], stays: false };
@@ -783,7 +675,7 @@ mod tests {
         assert_eq!([7, 8].map(|m| st.toast_on(m).is_some()), [true, true]);
         st.toast_at = 7;
         assert_eq!([7, 8].map(|m| st.toast_on(m).is_some()), [true, false]);
-        assert_eq!(st.pill(), Pill::Next(d.at(14 * 60 + 45), "Call".into()));
+        assert_eq!(st.pill(), Pill::Next(d.at(15 * 60), "Dentist".into()));
         // Over a video only those that need no banner, and they keep their places.
         use smooth_core::toast::{Button, Does};
         let n = Note { buttons: [Does::Reply, Does::Press(0), Does::Dismiss].map(|does| Button { label: "x".into(), does }).into(), ..st.toast.clone().unwrap().note };
