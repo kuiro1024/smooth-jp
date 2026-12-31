@@ -45,6 +45,8 @@ pub enum Tick {
     /// Is anything covering a screen?
     Look,
     Cover,
+    /// The bar has another height.
+    Strip,
     Tip,
     /// The pointer left a preview.
     Unhover,
@@ -726,6 +728,7 @@ impl App {
             Tick::Clean => crate::update::clean(),
             Tick::Save => self.save(),
             Tick::Restyle => self.restyle(),
+            Tick::Strip => self.reserve(),
             Tick::Display => self.rebuild(),
             Tick::Trim => {
                 if self.shown.panel.is_none() {
@@ -1229,7 +1232,7 @@ impl App {
     /// What windows of other programs look like next to the bar.
     fn windows_style(&self) {
         let (g, ours) = (&self.st.cfg.general, !self.run.trial);
-        os::corners::set(g.round_windows && ours, g.space_windows && ours);
+        os::corners::set(g.round_windows && ours, g.space_windows && ours, g.replace_taskbar && ours && self.st.cfg.bar.split());
         wins::ON_TOP.store(self.st.cfg.bar.split() && ours, Relaxed);
         dots::set(g.mac_buttons && ours);
     }
@@ -1350,16 +1353,19 @@ impl App {
         keys::WIN.store(on && g.win_key, Relaxed);
         let alt_tab = !self.run.trial && g.alt_tab;
         keys::ALT_TAB.store(alt_tab, Relaxed);
+        // Never in a game: something might turn the wheel by itself.
+        let zoom = on && g.zoom;
         keys::VOLUME.store(on && g.media_keys, Relaxed);
         // The list of Windows does the job when ours has nothing to show.
         let clips = g.clips_key && self.st.cfg.feeds.clipboard;
         keys::CLIPS.store(on && clips, Relaxed);
         keys::NOTES.store(on && self.st.cfg.home.notifications, Relaxed);
-        if win_only || alt_tab || on && (g.win_key || g.media_keys || clips) {
+        if win_only || alt_tab || on && (g.win_key || g.media_keys || clips || g.zoom) {
             keys::start(self.link.post(Msg::Key));
         } else {
             keys::stop();
         }
+        os::zoom::set(zoom, self.st.cfg.look.glass == Glass::Refract);
     }
     /// Hide the taskbar, take the keys: whatever the settings say.
     pub fn take_over(&mut self) {
@@ -2312,6 +2318,13 @@ impl App {
         if was.bar.pins != now.bar.pins || was.bar.start_pins != now.bar.start_pins {
             crate::search::pins_changed(&mut self.st);
         }
+        if (was.bar.band, was.bar.band_notch) != (now.bar.band, now.bar.band_notch) {
+            for s in &mut self.screens {
+                let _ = s.measure(&self.st);
+            }
+            // Every maximised window moves with it, so not at each step.
+            self.after(Tick::Strip, 250);
+        }
         if was.bar.icons != now.bar.icons || was.bar.magnify != now.bar.magnify || was.bar.icon_size != now.bar.icon_size {
             self.after(Tick::Restyle, 0);
         }
@@ -2348,6 +2361,7 @@ impl App {
         self.save();
         audio::stop_listening();
         dots::set(false);
+        os::zoom::stop();
         keys::stop();
         tray::stop();
         self.screens.clear();

@@ -131,6 +131,8 @@ pub enum Slide {
     Seek,
     Tint,
     IconSize,
+    /// The height of the bar along the top: from how many pixels, and whether it is beside a notch.
+    Band(u32, bool),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

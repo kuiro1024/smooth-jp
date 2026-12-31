@@ -23,11 +23,15 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 const RADIUS: f32 = 10.0;
 /// Half the space between two windows at the sides of the screen.
 const SPACE: f32 = 5.0;
+/// The edges of a maximised window that hang over those of the screen.
+const FRAME: f32 = 8.0;
 /// Right after a window went to a side, Windows offers others for the rest of the screen, but not if the window has
 /// moved by then. The offer stands after 80 ms.
 const OFFER: Duration = Duration::from_millis(110);
 /// A program may insist on its own size. After so many attempts it gets its way.
 const ATTEMPTS: u32 = 3;
+/// After that long it is a new matter.
+const AFRESH: Duration = Duration::from_secs(3);
 /// A window that takes its place glides there; before that there is nothing to see of its line.
 const GLIDE: Duration = Duration::from_millis(260);
 /// The order of the windows has settled by then.
@@ -48,16 +52,18 @@ const LESS: i32 = 4;
 
 static ON: AtomicBool = AtomicBool::new(false);
 static SPACED: AtomicBool = AtomicBool::new(false);
+static CLEAR: AtomicBool = AtomicBool::new(false);
 static THREAD: AtomicU32 = AtomicU32::new(0);
 const AGAIN: u32 = WM_APP + 1;
 const PICTURE: u32 = WM_APP + 2;
 
-/// Start or stop: round corners, and space between the windows.
-pub fn set(round: bool, spaced: bool) {
+/// Start or stop: round corners, space between the windows, and nothing maximised below a bar along the top.
+pub fn set(round: bool, spaced: bool, clear: bool) {
     static STARTED: AtomicBool = AtomicBool::new(false);
     let same = ON.swap(round, Relaxed) == round;
     let same = SPACED.swap(spaced, Relaxed) == spaced && same;
-    if (round || spaced) && !STARTED.swap(true, Relaxed) {
+    let same = CLEAR.swap(clear, Relaxed) == clear && same;
+    if (round || spaced || clear) && !STARTED.swap(true, Relaxed) {
         crate::util::thread("corners", run);
     } else if !same {
         tell(AGAIN);
@@ -378,6 +384,27 @@ fn arranged(h: HWND) -> bool {
 fn fills(h: HWND) -> bool {
     unsafe { IsZoomed(h).as_bool() || arranged(h) }
 }
+/// Whether it is as good as maximised, from the upper edge of the screen, without having told Windows. What covers
+/// the whole screen is something else: a video or a game.
+fn spans(h: HWND) -> bool {
+    unsafe {
+        let mut m = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let mut r = RECT::default();
+        WINDOW_STYLE(GetWindowLongW(h, GWL_STYLE) as u32).contains(WS_THICKFRAME) && GetWindowRect(h, &mut r).is_ok() && GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut m).as_bool() && is_spanning(r, m.rcMonitor)
+    }
+}
+fn is_spanning(r: RECT, screen: RECT) -> bool {
+    let most = (screen.bottom - screen.top) * 3 / 5;
+    r.left == screen.left && r.right == screen.right && r.top == screen.top && r.bottom - r.top > most && r.bottom < screen.bottom
+}
+/// Some programs with a title bar of their own maximise from the upper edge of the screen and leave out the dock only.
+/// Where such a window belongs, if part of it is below the bar. `frame`: so much hangs over the edges by right.
+fn below_bar(r: RECT, screen: RECT, work: RECT, frame: i32) -> Option<RECT> {
+    (r.top + frame + 2 < work.top && work.top < screen.bottom).then(|| {
+        let over = (screen.top - r.top).clamp(0, frame);
+        RECT { top: work.top - over, bottom: work.bottom + over, ..r }
+    })
+}
 
 #[derive(Default)]
 struct Corners {
@@ -385,6 +412,8 @@ struct Corners {
     list: Vec<Round>,
     /// Windows that are to make space: from where, since when, and how often they were told.
     told: Vec<(isize, RECT, Instant, u32)>,
+    /// Windows that were below the bar: where, when they were last told, and how often in a row.
+    under: Vec<(isize, RECT, Instant, u32)>,
     /// One of them has to wait that long.
     later: Option<Duration>,
     /// The line seen last. Most windows have the same.
@@ -436,6 +465,38 @@ impl Corners {
             }
         }
     }
+    /// Move a window that is below the bar out of there. Returns where it is seen then.
+    fn clear(&mut self, h: isize, r: RECT, to: RECT) -> RECT {
+        let now = Instant::now();
+        let k = self.under.iter().position(|u| u.0 == h && u.1 == r).unwrap_or_else(|| {
+            self.under.retain(|u| u.0 != h);
+            self.under.push((h, r, now, 0));
+            self.under.len() - 1
+        });
+        let u = &mut self.under[k];
+        let waited = now - u.2;
+        if u.3 > 0 && waited > AFRESH {
+            u.3 = 0;
+        }
+        if waited < OFFER {
+            let left = OFFER - waited;
+            self.later = Some(self.later.map_or(left, |l| l.min(left)));
+            return r;
+        }
+        if u.3 >= ATTEMPTS {
+            return r;
+        }
+        (u.2, u.3) = (now, u.3 + 1);
+        unsafe {
+            let (w, mut all) = (hwnd(h), RECT::default());
+            if GetWindowRect(w, &mut all).is_err() {
+                return r;
+            }
+            let (x, y) = (all.left, all.top + to.top - r.top);
+            let (cx, cy) = (all.right - all.left, all.bottom + to.bottom - r.bottom - y);
+            if SetWindowPos(w, None, x, y, cx, cy, SWP_NOZORDER | SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_ASYNCWINDOWPOS).is_ok() { to } else { r }
+        }
+    }
     fn load(&mut self) {
         let small = |m: &Monitor| wallpaper::pixels(&wallpaper::current(m.x + m.w / 2, m.y + m.h / 2), (m.w / LESS).max(1) as u32, (m.h / LESS).max(1) as u32);
         self.screens = monitors().into_iter().map(|m| Screen { picture: small(&m), m }).collect();
@@ -444,7 +505,8 @@ impl Corners {
     /// The windows that want round corners, front to back, with their visible place.
     fn wanted(&mut self) -> Vec<(isize, RECT, i32)> {
         let (round, space) = (ON.load(Relaxed), SPACED.load(Relaxed));
-        if !round && !space {
+        let clear = CLEAR.load(Relaxed);
+        if !round && !space && !clear {
             return vec![];
         }
         let mut out = vec![];
@@ -453,13 +515,22 @@ impl Corners {
                 break;
             }
             let w = hwnd(h);
-            if !fills(w) || wins::fullscreen(h).is_some() {
+            let whole = fills(w);
+            if !whole && !(clear && spans(w)) || wins::fullscreen(h).is_some() {
                 continue;
             }
             let Some(mut r) = seen(w) else { continue };
             let monitor = unsafe { MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST).0 as isize };
-            let Some(scale) = self.screens.iter().find(|s| s.m.id == monitor).map(|s| s.m.scale) else { continue };
+            let Some((scale, screen)) = self.screens.iter().find(|s| s.m.id == monitor).map(|s| (s.m.scale, RECT { left: s.m.x, top: s.m.y, right: s.m.x + s.m.w, bottom: s.m.y + s.m.h })) else { continue };
             if let Some((left, top, right, bottom)) = crate::taskbar::work_area(monitor) {
+                if clear && (!whole || unsafe { IsZoomed(w) }.as_bool()) {
+                    if let Some(to) = below_bar(r, screen, RECT { left, top, right, bottom }, (FRAME * scale).ceil() as i32) {
+                        r = self.clear(h, r, to);
+                    }
+                }
+                if !whole {
+                    continue;
+                }
                 if unsafe { IsZoomed(w).as_bool() } {
                     // It may hang over the edges.
                     r = RECT { left: r.left.max(left), top: r.top.max(top), right: r.right.min(right), bottom: r.bottom.min(bottom) };
@@ -479,6 +550,7 @@ impl Corners {
         self.later = None;
         let want = self.wanted();
         self.told.retain(|t| fills(hwnd(t.0)));
+        self.under.retain(|u| wins::exists(u.0));
         self.list.retain(|r| want.iter().any(|w| w.0 == r.window && w.2 == r.size));
         let now = Instant::now();
         let mut next = self.later;
@@ -579,7 +651,7 @@ fn run() {
                 EVENT_OBJECT_REORDER => h == GetDesktopWindow(),
                 // Gone already, so there is nothing to ask about it.
                 EVENT_OBJECT_DESTROY | EVENT_OBJECT_HIDE => CORNERS.with(|c| c.try_borrow().is_ok_and(|c| c.list.iter().any(|r| r.window == id(h)))),
-                EVENT_OBJECT_LOCATIONCHANGE => CORNERS.with(|c| c.try_borrow().is_ok_and(|c| c.list.iter().any(|r| r.window == id(h)))) || GetAncestor(h, GA_ROOT) == h && fills(h),
+                EVENT_OBJECT_LOCATIONCHANGE => CORNERS.with(|c| c.try_borrow().is_ok_and(|c| c.list.iter().any(|r| r.window == id(h)))) || GetAncestor(h, GA_ROOT) == h && (fills(h) || CLEAR.load(Relaxed) && spans(h)),
                 _ => GetAncestor(h, GA_ROOT) == h,
             };
             if concerns {
@@ -679,6 +751,20 @@ mod tests {
         assert_eq!(spaced(r(1920, 1098, 3840, 2160), work, 8), Some(r(1928, 1106, 3824, 2144)));
         assert_eq!(spaced(left, work, 8), None, "only once");
         assert_eq!(spaced(r(16, 53, 2300, 2144), work, 8), None, "made wider by hand");
+    }
+    #[test]
+    fn nothing_maximised_stays_below_the_bar() {
+        let r = |left, top, right, bottom| RECT { left, top, right, bottom };
+        let (screen, work) = (r(0, 0, 1920, 1080), r(0, 23, 1920, 1014));
+        assert_eq!(below_bar(r(0, 0, 1920, 1014), screen, work, 8), Some(work));
+        assert_eq!(below_bar(r(0, 0, 1920, 991), screen, work, 8), Some(work));
+        assert_eq!(below_bar(r(-8, -8, 1928, 1022), screen, work, 8), Some(r(-8, 15, 1928, 1022)));
+        assert_eq!(below_bar(work, screen, work, 8), None);
+        assert_eq!(below_bar(r(-8, 15, 1928, 1022), screen, work, 8), None, "its edges hang over");
+        assert_eq!(below_bar(r(0, 0, 1920, 1014), screen, screen, 8), None, "there is no bar");
+        assert!(is_spanning(r(0, 0, 1920, 1014), screen));
+        assert!(!is_spanning(screen, screen), "a video");
+        assert!(!is_spanning(r(0, 0, 1920, 400), screen) && !is_spanning(r(0, 5, 1920, 1014), screen) && !is_spanning(r(0, 0, 960, 1014), screen));
     }
     #[test]
     fn corners_are_inside_their_window() {

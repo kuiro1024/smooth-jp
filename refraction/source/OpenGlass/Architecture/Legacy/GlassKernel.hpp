@@ -142,7 +142,7 @@ namespace OpenGlass::GlassKernel
 	};
 	float GetColorizationOpacity(bool active, bool maximized);
 	D2D1_COLOR_F GetBaseColor(bool opaque, bool maximized);
-	float ReadPillRadius(unsigned slot, float& opacity, bool& text, bool& frost, bool& lens, float& deep);
+	float ReadPillRadius(unsigned slot, float& opacity, bool& text, bool& frost, bool& lens, float& deep, bool& screen, D2D1_VECTOR_3F& look);
 		unsigned ReadPieces(unsigned slot, std::span<SmoothGlass::Piece> pieces);
 	unsigned ExplorerPaneSlot(const uDWM::CWindowData* data);
 	// Slots from here to 254 are for windows that ask for glass by themselves. Smooth has one for each button of a panel.

@@ -150,6 +150,8 @@ pub struct General {
     pub space_windows: bool,
     /// The buttons of a Mac on every window.
     pub mac_buttons: bool,
+    /// Win and the wheel magnify the screen.
+    pub zoom: bool,
     pub win_key: bool,
     pub alt_tab: bool,
     pub media_keys: bool,
@@ -180,6 +182,16 @@ pub struct Look {
     pub behind_panels: Behind,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PillPlace {
+    /// Beside the button for Start.
+    Left,
+    /// In the middle, or as near to it as a notch lets it.
+    #[default]
+    Center,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Bar {
@@ -200,6 +212,12 @@ pub struct Bar {
     pub recent_apps: bool,
     /// The Recycle Bin at the end of the apps.
     pub bin: bool,
+    /// Where the pill is along the top when the apps have a dock.
+    pub pill: PillPlace,
+    /// The height of the bar along the top in pixels, if it is not the usual one.
+    pub band: Option<u32>,
+    /// The same beside the camera of a MacBook.
+    pub band_notch: Option<u32>,
     pub magnify: bool,
     pub middle_click_closes: bool,
     pub labels: bool,
@@ -241,6 +259,7 @@ impl Bar {
     pub fn floats(&self) -> bool {
         self.floating_panels || self.split()
     }
+    pub const BAND_MAX: u32 = 100;
     pub const ICON_SIZE_MIN: f32 = 16.0;
     pub const ICON_SIZE_MAX: f32 = 32.0;
 }
@@ -315,6 +334,7 @@ impl Default for General {
             round_windows: true,
             space_windows: true,
             mac_buttons: true,
+            zoom: true,
             win_key: true,
             alt_tab: true,
             media_keys: true,
@@ -353,6 +373,9 @@ impl Default for Bar {
             apps_on: AppsOn::Everywhere,
             recent_apps: true,
             bin: true,
+            pill: PillPlace::Center,
+            band: None,
+            band_notch: None,
             floating_panels: false,
             hide: Hide::Never,
             reserve_space: true,
@@ -460,6 +483,9 @@ impl Config {
         }
         self.look.tint = if self.look.tint.is_finite() { self.look.tint.clamp(0.3, 0.95) } else { 0.62 };
         self.bar.icon_size = if self.bar.icon_size.is_finite() { self.bar.icon_size.clamp(Bar::ICON_SIZE_MIN, Bar::ICON_SIZE_MAX).round() } else { 26.0 };
+        for b in [&mut self.bar.band, &mut self.bar.band_notch].into_iter().flatten() {
+            *b = (*b).min(Bar::BAND_MAX);
+        }
         if !matches!(self.look.accent.as_str(), "" | "windows") && Color::parse(&self.look.accent).is_none() {
             self.look.accent.clear();
         }

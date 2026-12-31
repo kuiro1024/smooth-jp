@@ -11,6 +11,7 @@
 // fgTex.xy, fgFull.xy: uv per physical pixel of the two. fgFull.z: clarity, .w: radius of the remaining softness.
 // fgOptics.y: width of the band, .z: the furthest shift, both in logical pixels, .w: how much further it is in a corner.
 // fgOptics.x: below 0 for a dock, which bends that many times as far.
+// fgLook.w: below -1.5 for a pane that magnifies its screen (SgScreen); below -0.5 for a lens.
 // fgLook.x: how much further blue is bent than red, as a share of the shift, .y: saturation, .z: 1 below white text. fgRim.x: strength of the light, .y: how much of the glass is there. fgDpi.y: what white is on a screen in linear light, else 0.
 
 static const float SG_KEEP = 0.93f;
@@ -103,11 +104,39 @@ float3 SgSoft(float2 uv, float2 split)
 	return sum / weight;
 }
 
+// What is behind, larger: Catmull-Rom, which keeps writing much crisper than going straight from pixel to pixel, and
+// shows exactly the pixels when nothing is larger. The nine samples are put between texels, so they stand for sixteen.
+float3 SgLarger(float2 at)
+{
+	float2 base = floor(at - 0.5f) + 0.5f, f = at - base;
+	float2 w0 = f * (-0.5f + f * (1.0f - 0.5f * f)), w1 = 1.0f + f * f * (-2.5f + 1.5f * f);
+	float2 w2 = f * (0.5f + f * (2.0f - 1.5f * f)), w3 = f * f * (-0.5f + 0.5f * f);
+	float2 w12 = w1 + w2, middle = base + w2 / w12;
+	float2 x[3] = { base - 1.0f, middle, base + 2.0f }, w[3] = { w0, w12, w3 };
+	float3 sum = 0.0f;
+	[unroll] for (int i = 0; i < 3; ++i)
+	{
+		[unroll] for (int j = 0; j < 3; ++j)
+		{
+			sum += SgTap(float2(x[i].x, x[j].y) * fgFull.xy, 0.0f) * w[i].x * w[j].y;
+		}
+	}
+	return max(sum, 0.0f);
+}
+// A magnified screen, and nothing else. fgBend: the point that stays where it is, and how much larger everything is around it.
+float4 SgScreen(float2 p)
+{
+	float2 focus = fgRect.xy + fgBend.xy;
+	float2 at = focus + (p - focus) / max(fgBend.z, 1.0f);
+	return float4(SgLarger(SgTurned(at) + fgMove.xy - fgClearPane.xy), 1.0f);
+}
+
 float4 SgGlass(float2 p)
 {
 	// The step before: only the softness, at half the width and height. The glass then takes it from there.
 	[branch] if (fgLook.w > 1.5f) return float4(SgSoft(p * fgRect.xy, 0.0f), 1.0f);
 	p = SgUpright(p - fgMove.xy);
+	[branch] if (fgLook.w < -1.5f) return SgScreen(p);
 	float k = fgDpi.x;
 	float2 n;
 	float radius;

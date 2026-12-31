@@ -186,6 +186,12 @@ pub struct Ctx {
     pub monitor: isize,
     pub w: f32,
     pub h: f32,
+    /// Only next to the camera of a MacBook, with a bar along the top.
+    pub notch: Option<crate::layout::Notch>,
+    /// The height of the bar along the top.
+    pub band: f32,
+    /// Pixels of a unit.
+    pub k: f32,
 }
 
 #[derive(Clone, Copy, PartialEq)]

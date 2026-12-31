@@ -511,8 +511,9 @@ D2D1_VECTOR_4F GlassKernel::ReadPillWave(unsigned slot)
 	if (s.kind == PillWave::None) return {};
 	return { static_cast<float>(s.kind), s.phase, s.anchorX, s.topPad };
 }
-float GlassKernel::ReadPillRadius(unsigned slot, float& opacity, bool& text, bool& frost, bool& lens, float& deep)
+float GlassKernel::ReadPillRadius(unsigned slot, float& opacity, bool& text, bool& frost, bool& lens, float& deep, bool& screen, D2D1_VECTOR_3F& look)
 {
+	screen = false;
 	deep = 0.f;
 	opacity = 1.f;
 	text = false;
@@ -527,6 +528,13 @@ float GlassKernel::ReadPillRadius(unsigned slot, float& opacity, bool& text, boo
 	frost = packed >> 25 & 1u;
 	lens = packed >> 26 & 1u;
 	deep = packed >> 27 & 1u ? SmoothGlass::Deep : 0.f;
+	screen = packed >> 28 & 1u;
+	if (screen)
+	{
+		CD3DGlassRealizer::NoteScreenPane(window);
+		const auto zoom = static_cast<std::uint64_t>(reinterpret_cast<ULONG_PTR>(GetPropW(window, SmoothGlass::ZoomProperty)));
+		look = { static_cast<float>(zoom & 0xFFFFu) / 4.f, static_cast<float>(zoom >> 16 & 0xFFFFu) / 4.f, std::max(static_cast<float>(zoom >> 32 & 0xFFFFu) / 1024.f, 1.f) };
+	}
 	opacity = 1.f - static_cast<float>(packed >> 16 & 0xFFu) / 255.f;
 	return radius ? static_cast<float>(std::min(radius - 1u, 16000u)) / 16.f : -1.f;
 }

@@ -209,6 +209,7 @@ fn rows(l: &mut List, p: Page) {
             l.toggle(tr("Round maximised and snapped windows"), "", cfg.general.round_windows, |c| c.general.round_windows ^= true);
             l.toggle(tr("Space between snapped windows"), "", cfg.general.space_windows, |c| c.general.space_windows ^= true);
             l.toggle(tr("Window buttons like on a Mac"), tr("Red, yellow and green instead of the symbols of Windows"), cfg.general.mac_buttons, |c| c.general.mac_buttons ^= true);
+            l.toggle(tr("Magnify the screen with Win and the wheel"), tr("Win and the middle button bring it back to normal"), cfg.general.zoom, |c| c.general.zoom ^= true);
             l.toggle(tr("Step aside for games"), tr("Hides the bar in full-screen games. Win and Alt+Tab follow your shortcut settings"), cfg.games.step_aside, |c| c.games.step_aside ^= true);
         }
         Page::Look => {
@@ -239,6 +240,20 @@ fn rows(l: &mut List, p: Page) {
         Page::Bar => {
             l.section(tr("Position"));
             l.pick(tr("Place on the screen"), "", picks!(cfg.bar.edge, bar.edge; tr("Bottom") => Edge::Bottom, tr("Top") => Edge::Top, tr("Top and bottom") => Edge::Both));
+            if cfg.bar.split() {
+                l.pick(tr("Home and music"), tr("Next to a notch it is always on the left of it"), picks!(cfg.bar.pill, bar.pill; tr("Left") => PillPlace::Left, tr("Center") => PillPlace::Center));
+                let (ctx, notch) = (l.ui.ctx, l.ui.ctx.notch.is_some());
+                if let Some(q) = l.row(tr("Height of the top bar"), tr("A screen with a notch has a height of its own"), 250.0) {
+                    let (from, px) = (crate::layout::least(ctx.k), (ctx.band * ctx.k).round());
+                    let slider = rect(q.right() - 198.0, q.cy() - 14.0, 132.0, 28.0);
+                    l.ui.slider(slider, (px - from as f32) / (Bar::BAND_MAX as f32 - from as f32).max(1.0), None, tr("Height of the top bar"), Slide::Band(from, notch));
+                    let color = l.ui.c.text;
+                    l.ui.right(&format!("{px} px"), rect(q.right() - 58.0, q.y, 58.0, q.h), 12.5, 400, color);
+                }
+                if if notch { cfg.bar.band_notch } else { cfg.bar.band }.is_some() {
+                    l.button(tr("Usual height"), "", tr("Reset"), Act::Set(Rc::new(move |c| *(if notch { &mut c.bar.band_notch } else { &mut c.bar.band }) = None)));
+                }
+            }
             l.toggle(tr("On every screen"), "", cfg.bar.all_screens, |c| c.bar.all_screens ^= true);
             if cfg.bar.all_screens {
                 l.pick(

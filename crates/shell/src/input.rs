@@ -590,6 +590,10 @@ impl App {
                     self.dirty |= topic::MEDIA;
                 }
             }
+            Slide::Band(from, notch) => {
+                let px = (*from as f32 + Bar::BAND_MAX.saturating_sub(*from) as f32 * v).round() as u32;
+                self.set(|c| *(if *notch { &mut c.bar.band_notch } else { &mut c.bar.band }) = Some(px));
+            }
             Slide::Tint => self.set(|c| c.look.tint = 0.3 + 0.65 * v),
             Slide::IconSize => self.set(|c| c.bar.icon_size = (Bar::ICON_SIZE_MIN + (Bar::ICON_SIZE_MAX - Bar::ICON_SIZE_MIN) * v).round()),
         }

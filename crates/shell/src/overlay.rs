@@ -1,7 +1,7 @@
 //! One screen: its two windows, the islands and whatever is open above them.
 use crate::clips::Flight;
 use crate::haze::Haze;
-use crate::layout;
+use crate::layout::{self, Notch};
 use crate::state::*;
 use crate::surface::{px, Cx, Place, Surface};
 use crate::ui::{Ctx, Spot};
@@ -239,6 +239,8 @@ impl Overlay {
     }
     fn inside(gfx: &Rc<Gfx>, st: &State, m: &Monitor, show: isize, input: isize) -> Result<Overlay> {
         let scale = m.scale * st.cfg.general.size.factor() * if st.cfg.bar.split() { layout::SMALLER } else { 1.0 };
+        let notch = Notch::of(m.w, m.h, scale).filter(|_| st.cfg.bar.split());
+        let ctx = Ctx { apps: 0, monitor: m.id, w: m.w as f32 / scale, h: m.h as f32 / scale, notch, band: layout::band(&st.cfg.bar, notch.is_some(), scale), k: scale };
         let c = &gfx.compositor;
         // Not the topmost layer: live pictures of windows go above it.
         let target = unsafe { c.cast::<ICompositorDesktopInterop>()?.CreateDesktopWindowTarget(smooth_platform::util::hwnd(show), false)? };
@@ -247,11 +249,11 @@ impl Overlay {
         let (bars, panels) = (c.CreateContainerVisual()?, c.CreateContainerVisual()?);
         root.Children()?.InsertAtTop(&bars)?;
         root.Children()?.InsertAtTop(&panels)?;
-        let halo = Halo::new(gfx, (m.w as f32, (layout::BAND + 16.0) * scale))?;
+        let halo = Halo::new(gfx, (m.w as f32, (ctx.band + 16.0) * scale))?;
         bars.Children()?.InsertAtBottom(&halo.visual)?;
         let o = Overlay {
             halo,
-            ctx: Ctx { apps: 0, monitor: m.id, w: m.w as f32 / scale, h: m.h as f32 / scale },
+            ctx,
             m: m.clone(),
             scale,
             show,
@@ -341,6 +343,12 @@ impl Overlay {
         Ok(())
     }
 
+    /// The bar along the top is to have another height.
+    pub fn measure(&mut self, st: &State) -> Result<()> {
+        self.ctx.band = layout::band(&st.cfg.bar, self.ctx.notch.is_some(), self.scale);
+        self.halo.visual.SetSize(windows_numerics::Vector2 { X: self.m.w as f32, Y: (self.ctx.band + 16.0) * self.scale })
+    }
+
     /// Keep maximised windows off the bar, and off the part of it along the top.
     pub fn reserve(&mut self, st: &State, on: bool, top: bool) {
         let (split, k) = (st.cfg.bar.split(), self.scale);
@@ -348,7 +356,7 @@ impl Overlay {
         // A window can only reserve one edge.
         let (one, other) = if split { (top, on) } else { (on, false) };
         if one {
-            let (up, h) = if split { (true, height(layout::BAND)) } else { (st.cfg.bar.edge == Edge::Top, height(layout::STRIP)) };
+            let (up, h) = if split { (true, height(self.ctx.band)) } else { (st.cfg.bar.edge == Edge::Top, height(layout::STRIP)) };
             self.strip.get_or_insert_with(|| Strip::new(self.show, win::STRIP)).set(&self.m, up, h);
         } else {
             self.strip = None;
@@ -369,7 +377,7 @@ impl Overlay {
         let Some(work) = smooth_platform::taskbar::work_area(self.m.id) else { return };
         let split = st.cfg.bar.split();
         let open = |top: bool, h: f32| smooth_platform::taskbar::strip_uncovered(work, &self.m, top, (h * self.scale).round() as i32);
-        let lost = if split { one && open(true, layout::BAND) || other && open(false, layout::DOCK_STRIP) } else { open(st.cfg.bar.edge == Edge::Top, layout::STRIP) };
+        let lost = if split { one && open(true, self.ctx.band) || other && open(false, layout::DOCK_STRIP) } else { open(st.cfg.bar.edge == Edge::Top, layout::STRIP) };
         if lost {
             self.reserve(st, if split { other } else { one }, one);
         }
@@ -411,7 +419,8 @@ impl Overlay {
                 });
             }
         }
-        if self.alone {
+        // Behind the camera of a MacBook nothing could be seen of it.
+        if self.alone && self.ctx.notch.is_none() {
             if let Some(p) = places.iter_mut().find(|p| p.0 == Island::Pill) {
                 p.1.x = ((self.ctx.w - p.1.w) / 2.0).round();
             }
@@ -944,7 +953,7 @@ impl Overlay {
             }
             if split {
                 // The bar along the top comes and goes in one piece.
-                let away = Away { x: 0.0, y: -(layout::BAND + 4.0) * self.scale, scale: 1.0 };
+                let away = Away { x: 0.0, y: -(self.ctx.band + 4.0) * self.scale, scale: 1.0 };
                 let _ = if on { c.enter(away, motion.retreat(), Duration::ZERO, motion.content_out()) } else { c.leave(away, motion.sink(), Duration::ZERO, motion.popover()) };
                 continue;
             }
@@ -974,7 +983,7 @@ impl Overlay {
         if !st.cfg.bar.split() || std::mem::replace(&mut self.parted, on) == on {
             return;
         }
-        let away = Away { x: 0.0, y: -(layout::BAND + 4.0) * self.scale, scale: 1.0 };
+        let away = Away { x: 0.0, y: -(self.ctx.band + 4.0) * self.scale, scale: 1.0 };
         for (_, c) in self.carriers.iter().filter(|(i, _)| matches!(i, Island::Pill) && self.side.shows(*i)) {
             let _ = if on { c.leave(away, motion.sink(), Duration::ZERO, motion.popover()) } else { c.enter(away, motion.retreat(), Duration::ZERO, motion.content_out()) };
         }
@@ -1152,7 +1161,7 @@ impl Overlay {
         if let Some((r, seen)) = band.and_then(|b| b.1.below(now)).and(self.halo.seen(now + ahead)) {
             let key = Slot::Bar(Island::Band);
             let old = panes.iter().position(|p| p.0 == key).map(|n| panes.swap_remove(n).1);
-            let strip = rect(0.0, 0.0, self.m.w as f32, ((layout::BAND + 8.0) * self.scale).round());
+            let strip = rect(0.0, 0.0, self.m.w as f32, ((self.ctx.band + 8.0) * self.scale).round());
             if let (Some(mut mine), Some(at)) = (old.or_else(|| Pane::new().ok()), pane_at(strip, &self.m, false)) {
                 let piece = Piece { middle: (r.cx(), r.cy()), size: (r.w, r.h), radius: r.h.min(r.w) / 2.0, bend: (1.0, 1.0, 0.0) };
                 // It lies above the writing, so that this shows in its edge.

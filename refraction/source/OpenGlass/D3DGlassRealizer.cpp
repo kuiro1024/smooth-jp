@@ -550,7 +550,6 @@ HRESULT CD3DGlassRealizer::Render(
 		const float x0 = l * m._11 + t * m._12, y0 = l * m._21 + t * m._22, x1 = e * m._11 + b * m._12, y1 = e * m._21 + b * m._22;
 		return D2D1_RECT_F{ std::min(x0, x1), std::min(y0, y1), std::max(x0, x1), std::max(y0, y1) };
 	};
-	const D2D1_RECT_F uprightPill = upright(params.pillBounds);
 	BOOL hwProtectionEnabled = FALSE;
 	D3D11_TEXTURE2D_DESC backBufferDesc{};
 	RETURN_IF_FAILED(
@@ -565,6 +564,19 @@ HRESULT CD3DGlassRealizer::Render(
 	{
 		RETURN_IF_FAILED(Initialize(device));
 	}
+
+	// Smooth: a pane that magnifies its screen covers all of it, and by a pixel or so it reaches into the one beside it.
+	const D2D1_RECT_F wholeTarget{ 0.f, 0.f, static_cast<float>(backBufferDesc.Width), static_cast<float>(backBufferDesc.Height) };
+	if (params.screen)
+	{
+		const auto& r = params.pillBounds;
+		const float wide = std::min(r.right, wholeTarget.right) - std::max(r.left, 0.f), tall = std::min(r.bottom, wholeTarget.bottom) - std::max(r.top, 0.f);
+		if (wide < wholeTarget.right * 0.5f || tall < wholeTarget.bottom * 0.5f)
+		{
+			return S_OK;
+		}
+	}
+	const D2D1_RECT_F uprightPill = upright(params.screen ? wholeTarget : params.pillBounds);
 
 	CalculateDwmHwSamples(BlurSettings::Direct3DStandardDeviation);
 	// DWM inflates bounds by filterRadius = ceil(sigma * 2.3) (sigma=3.0 => 7)
@@ -610,7 +622,7 @@ HRESULT CD3DGlassRealizer::Render(
 		drawingWorldBounds;
 	const bool wide = GetWideBlurPasses(params.frost) > 0;
 	// Smooth: no more than the pieces take.
-	D2D1_RECT_F looked = sampledBounds;
+	D2D1_RECT_F looked = params.screen ? wholeTarget : sampledBounds;
 	if (params.pieceCount)
 	{
 		D2D1_RECT_F all{ FLT_MAX, FLT_MAX, -FLT_MAX, -FLT_MAX };
@@ -626,7 +638,7 @@ HRESULT CD3DGlassRealizer::Render(
 	}
 	// The pictures of what is behind are only as large as the glass and what it can look at around it, not as the screen.
 	// They begin at multiples of 8, so that glass in motion always falls on the same grid of texels.
-	const float around = std::max(std::ceil(BlurSettings::Direct3DStandardDeviation * 2.3f + 0.5f) + GetFluidGlassReach() + std::ceil(Shared::g_fluidGlass.softness * Shared::GetLargestMonitorScale()) + 2.f,
+	const float around = std::max(std::ceil(BlurSettings::Direct3DStandardDeviation * 2.3f + 0.5f) + GetFluidGlassReach() + std::ceil(Shared::g_fluidGlass.softness * Shared::GetLargestMonitorScale() * std::max(params.zoom, 1.f)) + 2.f,
 		wide ? pass1Reach + static_cast<float>(m_dwmHwSamples.radius + 1) : 0.f);
 	const D2D1_RECT_F wanted{ std::max(looked.left - around, 0.f), std::max(looked.top - around, 0.f),
 		std::min(looked.right + around, static_cast<float>(backBufferDesc.Width)), std::min(looked.bottom + around, static_cast<float>(backBufferDesc.Height)) };
@@ -754,7 +766,9 @@ HRESULT CD3DGlassRealizer::Render(
 	const bool drawingArea = drawingWorldBounds.right > drawingWorldBounds.left && drawingWorldBounds.bottom > drawingWorldBounds.top;
 	const D2D1_RECT_F& scaleArea = drawingArea ? drawingWorldBounds : geometryBounds;
 	const auto middle = params.middle.value_or(D2D1_POINT_2F{ (scaleArea.left + scaleArea.right) * 0.5f, (scaleArea.top + scaleArea.bottom) * 0.5f });
-	const float monitorScale = Shared::GetMonitorScale(middle.x, middle.y);
+	const float monitorScale = Shared::GetMonitorScale(middle.x, middle.y) * params.zoom;
+	// Never further than DWM redraws around a change, however much the screen is magnified.
+	const float furthest = std::min(GetFluidGlassReach(monitorScale), GetFluidGlassReach());
 	// A tooltip or a small popup keeps plain glass (FluidGlassSettings::IsSmallGlass). The taskbar pill keeps its optics.
 	const bool optics = fg.enabled && (params.pill ||
 		!fg.IsSmallGlass(geometryBounds.right - geometryBounds.left, geometryBounds.bottom - geometryBounds.top, monitorScale));
@@ -762,11 +776,11 @@ HRESULT CD3DGlassRealizer::Render(
 		{ fg.clarity, fg.softness, params.light ? -fg.readabilityLight : fg.readability, fg.shadowLift });
 	// Soft glass shows no detail finer than two pixels, so the softness is worked out at half the size. A lens stays sharp.
 	const float softness = material.blur * monitorScale;
-	const bool half = optics && !params.lens && !params.frost && material.clarity > 0.f && softness >= 1.5f;
+	const bool half = optics && !params.screen && !params.lens && !params.frost && material.clarity > 0.f && softness >= 1.5f;
 	{
 		// The convolution uses xyz; its spare w lanes keep the shader buffer layout stable.
 		cbPS.conv[0].w = params.explorer && Shared::g_explorerGlint ? 1.f : 0.f;
-		const auto opticalBounds = PillGeometry::OpticalBounds(params.pill, uprightPill, upright(geometryBounds));
+		const auto opticalBounds = params.screen ? uprightPill : PillGeometry::OpticalBounds(params.pill, uprightPill, upright(geometryBounds));
 		cbPS.fgRect = { opticalBounds.left, opticalBounds.top, opticalBounds.right, opticalBounds.bottom };
 		// Pass 2 samples the quarter-width buffer: u advances by 0.25 / quarterWidth per back-buffer pixel.
 		// A pill takes its own corner radius; by default more than any glass can hold, which the shader clamps to half the height.
@@ -776,18 +790,18 @@ HRESULT CD3DGlassRealizer::Render(
 		cbPS.fgTex = { 1.f / static_cast<float>(roomWidth), 1.f / static_cast<float>(roomHeight), (params.pillRadius >= 0.f ? params.pillRadius : cornerRadius * monitorScale), optics ? 1.f : 0.f };
 		cbPS.fgOptics = { params.deep > 0.f ? -params.deep : fg.ior, fg.bezel, fg.thickness, fg.scale };
 		// Negative readability tells the shader the text is dark, so it lightens dark backdrops instead.
-		cbPS.fgLook = { fg.chroma, fg.saturation, params.text ? 1.f : 0.f, params.lens ? -1.f : fg.gap };
+		cbPS.fgLook = { fg.chroma, fg.saturation, params.text ? 1.f : 0.f, params.screen ? -2.f : params.lens ? -1.f : fg.gap };
 		cbPS.fgRim = { fg.rim, params.opacity, fg.lightDegrees * 3.14159265f / 180.f, static_cast<float>(fg.profile) };
 		const auto end = last(half ? 1.f : 0.5f);
 		cbPS.fgClearPane = { static_cast<float>(region.left), static_cast<float>(region.top), end.x, end.y };
-		cbPS.fgLimit = { GetFluidGlassReach(monitorScale), params.pill ? 1.f : 0.f, optics ? (params.light ? fg.grainLight : fg.grain) : 0.f, material.shadowLift ? 1.f : 0.f };
-		cbPS.fgFull = { 1.f / static_cast<float>(roomWidth), 1.f / static_cast<float>(roomHeight), params.lens ? 1.f : optics && !params.frost ? material.clarity : 0.f, params.lens || half ? 0.f : softness };
+		cbPS.fgLimit = { furthest, params.pill ? 1.f : 0.f, optics ? (params.light ? fg.grainLight : fg.grain) : 0.f, material.shadowLift ? 1.f : 0.f };
+		cbPS.fgFull = { 1.f / static_cast<float>(roomWidth), 1.f / static_cast<float>(roomHeight), params.lens || params.screen ? 1.f : optics && !params.frost ? material.clarity : 0.f, params.lens || params.screen || half ? 0.f : softness };
 		// Never 0: the shader divides by it.
 		// The direction toward the light, once per draw instead of once per pixel (LgLight).
 		const float lightAngle = fg.lightDegrees * 3.14159265f / 180.f;
 		// Realistic glass: 0 off, otherwise 2 minus its share of the green, so 1 is all of the green (as before) and 2 none.
 		cbPS.fgDpi = { monitorScale, params.linearWhite, std::cos(lightAngle), std::sin(lightAngle) };
-		cbPS.fgBend = {};
+		cbPS.fgBend = params.screen ? decltype(cbPS.fgBend){ params.look.x, params.look.y, params.look.z, 0.f } : decltype(cbPS.fgBend){};
 		cbPS.fgTurn = { params.turn._11, params.turn._12, params.turn._21, params.turn._22 };
 		cbPS.fgMove = { params.turn._31, params.turn._32, 0.f, 0.f };
 	}
@@ -979,7 +993,7 @@ HRESULT CD3DGlassRealizer::Render(
 		vp.Width = static_cast<float>(halfWidth);
 		vp.Height = static_cast<float>(halfHeight);
 		// All that the glass can look at from where it is drawn now.
-		const float reach = GetFluidGlassReach(monitorScale) + 4.f;
+		const float reach = furthest + 4.f;
 		const D2D1_RECT_F area
 		{
 			std::floor(std::max(lookedInside.left - reach, 0.f) * 0.5f),
@@ -1176,6 +1190,18 @@ float CD3DGlassRealizer::GetWideBlurReach(bool frost)
 	return passes ? static_cast<float>(passes) * 28.f + 8.f : 0.f;
 }
 
+void CD3DGlassRealizer::NoteScreenPane(HWND window)
+{
+	std::atomic<HWND>* room = nullptr;
+	for (auto& pane : s_screenPanes)
+	{
+		const HWND old = pane.load(std::memory_order_relaxed);
+		if (old == window) return;
+		if (!room && (!old || !IsWindow(old))) room = &pane;
+	}
+	if (room) room->store(window, std::memory_order_relaxed);
+}
+
 float CD3DGlassRealizer::GetBlurExpansion()
 {
 	// Fluid Glass samples up to its reach plus the blur disc away, so DWM must redraw that much around changes.
@@ -1190,6 +1216,15 @@ float CD3DGlassRealizer::GetBlurExpansion()
 		}
 		const auto& tray = Shared::g_taskbarGlass;
 		const float radius = tray.custom ? std::max(Shared::g_fluidGlass.softness, tray.blur100 / 100.f) : Shared::g_fluidGlass.softness;
+		// Every spot of a magnified screen shows another one, so all of it is drawn anew whatever changes.
+		for (auto& pane : s_screenPanes)
+		{
+			if (const HWND window = pane.load(std::memory_order_relaxed))
+			{
+				if (IsWindowVisible(window)) return 8192.f;
+				if (!IsWindow(window)) pane.store(nullptr, std::memory_order_relaxed);
+			}
+		}
 		return std::ceil(BlurSettings::Direct3DStandardDeviation * 2.3f + 0.5f) + GetFluidGlassReach() + GetWideBlurReach(GetTickCount64() - s_frostAt.load(std::memory_order_relaxed) < 8000ull) + std::ceil(radius * Shared::GetLargestMonitorScale()) + 2.f;
 	}
 	// Keep the existing conservative capture margin; the pass-local DWM kernel radius is ceil(σ × 2.3).

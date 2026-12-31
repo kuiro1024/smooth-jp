@@ -181,6 +181,9 @@ namespace OpenGlass
 			Shared::GlassType type
 		);
 		static float GetBlurExpansion();
+		// Smooth: the windows that magnify a screen, one for each.
+		inline static std::array<std::atomic<HWND>, 8> s_screenPanes{};
+		static void NoteScreenPane(HWND window);
 		// How often the wide blur runs, and how far it reaches in physical pixels.
 		static int GetWideBlurPasses(bool frost);
 		static float GetWideBlurReach(bool frost);

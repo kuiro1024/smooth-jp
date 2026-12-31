@@ -46,6 +46,10 @@ pub static CLIPS: AtomicBool = AtomicBool::new(false);
 pub static NOTES: AtomicBool = AtomicBool::new(false);
 /// Set by the shell while the window switcher is open.
 pub static SWITCHING: AtomicBool = AtomicBool::new(false);
+/// The mouse was used together with Win.
+static USED: AtomicBool = AtomicBool::new(false);
+/// Windows does not know that Win is down.
+static HIDDEN: AtomicBool = AtomicBool::new(false);
 static THREAD: AtomicU32 = AtomicU32::new(0);
 /// When keys for a screenshot were pressed last, in milliseconds since the start of Windows; 0 for never.
 static SNIP: AtomicU64 = AtomicU64::new(0);
@@ -163,6 +167,10 @@ impl Machine {
             self.down[VK_LCONTROL.0 as usize] = false;
             self.down[VK_RCONTROL.0 as usize] = false;
         }
+    }
+    /// Something was done with the mouse meanwhile that Windows did not get to see.
+    fn with_mouse(&mut self) {
+        self.kept |= self.win;
     }
     /// A release has to go where the press went. If Windows saw one and not the other, the key
     /// would stay down for every program.
@@ -318,6 +326,14 @@ thread_local! {
 
 const OURS: usize = 0x534d_4f4f;
 
+/// Win is down, also by what Windows says: it may have been let go of where we could not see it.
+pub(crate) fn win_held() -> bool {
+    HIDDEN.load(Relaxed) || [VK_LWIN, VK_RWIN].iter().any(|v| unsafe { GetAsyncKeyState(v.0 as i32) } < 0)
+}
+/// The mouse was used together with Win, so letting go of it does not mean Start.
+pub(crate) fn used() {
+    USED.store(true, Relaxed);
+}
 /// False if Windows did not take it.
 fn mask_key() -> bool {
     const NOTHING: VIRTUAL_KEY = VIRTUAL_KEY(0xE8);
@@ -373,7 +389,12 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
                             p(Key::SwitchDone);
                         }
                     }
+                    if USED.swap(false, Relaxed) {
+                        m.with_mouse();
+                    }
                     let v = m.step(k.vkCode as u16, down, &on, k.time, injected);
+                    HIDDEN.store(m.hidden, Relaxed);
+                    crate::zoom::held(m.win);
                     if v.key == Some(Key::Native(VK_S.0, true)) {
                         SNIP.store(GetTickCount64(), Relaxed);
                     }
@@ -407,6 +428,7 @@ pub fn start(post: Post<Key>) {
     crate::util::thread("keys", move || unsafe {
         let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL);
         STATE.set((Machine::default(), Some(post)));
+        crate::zoom::held(false);
         let h = SetWindowsHookExW(WH_KEYBOARD_LL, Some(hook), None, 0);
         THREAD.store(GetCurrentThreadId(), Relaxed);
         let _ = tx.send(());
@@ -710,6 +732,20 @@ mod tests {
         assert_eq!(m.step(VK_SPACE.0, true, &ALL, 2500, false), Verdict::default());
         assert_eq!(m.step(VK_SPACE.0, false, &ALL, 2510, false), Verdict::default());
         assert_eq!(m.step(LWIN, false, &ALL, 2520, false), Verdict::default());
+    }
+    #[test]
+    fn win_with_the_mouse_opens_nothing() {
+        for on in [&ALL, &On { win: false, win_only: false, ..ALL }] {
+            let mut m = Machine::default();
+            m.step(LWIN, true, on, 0, false);
+            m.with_mouse();
+            assert_eq!(m.step(LWIN, false, on, 900, false), Verdict { swallow: false, mask: true, key: None });
+        }
+        // Next time it is alone again.
+        let mut m = Machine::default();
+        m.with_mouse();
+        m.step(LWIN, true, &ALL, 0, false);
+        assert_eq!(m.step(LWIN, false, &ALL, 90, false).key, Some(Key::Win));
     }
     #[test]
     fn both_win_keys_held() {

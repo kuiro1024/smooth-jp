@@ -3,7 +3,7 @@ use crate::state::State;
 use crate::ui::Ctx;
 use crate::views::bar;
 use smooth_compose::painter::Shared;
-use smooth_core::config::{Edge, Island};
+use smooth_core::config::{Bar, Edge, Island, PillPlace};
 use smooth_core::layout::{fit_apps, grow, row, Item, Placed};
 use smooth_core::{rect, Rect};
 use std::cmp::Ordering;
@@ -19,6 +19,45 @@ pub const SMALLER: f32 = 0.8;
 pub const BAND: f32 = 29.0;
 /// The strip kept free for the dock.
 pub const DOCK_STRIP: f32 = bar::DOCK_H + MARGIN * 2.0 - 4.0;
+
+/// The camera of a MacBook Pro of 14 inches, seen from a PC whose screen it shows pixel for pixel. Nothing can be
+/// seen there, so the bar is as high as it and keeps to both sides of it. In units of the interface.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Notch {
+    /// What may be used to the left of it, and to the right: from and to.
+    pub left: (f32, f32),
+    pub right: (f32, f32),
+}
+impl Notch {
+    const SCREEN: (i32, i32) = (3024, 1964);
+    /// All in pixels: the sizes are those of the hardware, whatever the scale.
+    pub const HEIGHT: f32 = 64.0;
+    const FROM: f32 = 1327.0;
+    const TO: f32 = 1697.0;
+    const SIDE: f32 = 40.0;
+    const BESIDE: f32 = 24.0;
+
+    /// For a screen of that many pixels, `k` of which make a unit.
+    pub fn of(w: i32, h: i32, k: f32) -> Option<Notch> {
+        ((w, h) == Self::SCREEN).then(|| Notch {
+            left: (Self::SIDE / k, (Self::FROM - Self::BESIDE) / k),
+            right: ((Self::TO + Self::BESIDE) / k, (w as f32 - Self::SIDE) / k),
+        })
+    }
+}
+/// The bar along the top is never lower than what is on it: the pictures of the battery and the like are 17 high.
+const LEAST: f32 = 19.0;
+/// The same in pixels.
+pub fn least(k: f32) -> u32 {
+    (LEAST * k).ceil() as u32
+}
+/// How high it is on a screen with `k` pixels to a unit.
+pub fn band(bar: &Bar, notch: bool, k: f32) -> f32 {
+    match if notch { Some(bar.band_notch.map_or(Notch::HEIGHT, |b| b as f32)) } else { bar.band.map(|b| b as f32) } {
+        Some(px) => px.max(least(k) as f32) / k,
+        None => BAND,
+    }
+}
 
 /// Whether an island is at the bottom of the screen.
 pub fn is_low(st: &State, i: Island) -> bool {
@@ -45,9 +84,13 @@ fn split(st: &State, sh: &Shared, ctx: &mut Ctx) -> Vec<(Island, Rect)> {
     ctx.apps = fit_apps(st.tasks_on(ctx.monitor).len(), slot, 2.0 * bar::DOCK_PAD + slot + bar::extras(st, *ctx), ctx.w - MARGIN * 2.0);
     let c = *ctx;
     let width = |i: Island| bar::size(st, sh, c, i).0;
-    let y = (BAND - bar::TOP_H) / 2.0;
-    let mut out = vec![(Island::Band, rect(-2.0, -2.0, ctx.w + 4.0, BAND + 2.0))];
-    let start = rect(SIDE, y, width(Island::Launcher), bar::TOP_H);
+    let band = c.band;
+    let high = bar::TOP_H.min(band);
+    let y = (band - high) / 2.0;
+    let (left, right_end) = c.notch.map_or((SIDE, ctx.w - SIDE), |n| (n.left.0, n.right.1));
+    let beside = st.cfg.bar.pill == PillPlace::Left;
+    let mut out = vec![(Island::Band, rect(-2.0, -2.0, ctx.w + 4.0, band + 2.0))];
+    let start = rect(left, y, width(Island::Launcher), high);
     out.push((Island::Launcher, start));
 
     let mut middle: Vec<_> = [Island::Pill].into_iter().map(|i| Item { kind: i, w: width(i) }).filter(|i| i.w > 0.0).collect();
@@ -55,8 +98,24 @@ fn split(st: &State, sh: &Shared, ctx: &mut Ctx) -> Vec<(Island, Rect)> {
     let mut right: Vec<_> = others.chain([Island::Status]).map(|i| Item { kind: i, w: width(i) }).filter(|i| i.w > 0.0).collect();
     loop {
         let taken = right.iter().map(|i| i.w).sum::<f32>() + NEAR * (right.len() - 1) as f32;
-        let from = (ctx.w - SIDE - taken).floor();
+        let from = (right_end - taken).floor();
         let mut placed = row(&middle, ctx.w, NEAR);
+        if beside {
+            for p in &mut placed {
+                p.x = start.right() + NEAR;
+            }
+        }
+        if let Some(n) = c.notch {
+            // Each side on its own: what matters less goes first.
+            if from < n.right.0 && right.len() > 1 {
+                right.remove(0);
+                continue;
+            }
+            placed.retain(|p| start.right() + NEAR + p.w <= n.left.1);
+            for p in placed.iter_mut().filter(|_| !beside) {
+                p.x = n.left.1 - p.w;
+            }
+        }
         let end = placed.last().map_or(0.0, |p| p.x + p.w);
         if end + GAP > from {
             if right.len() > 1 {
@@ -72,10 +131,10 @@ fn split(st: &State, sh: &Shared, ctx: &mut Ctx) -> Vec<(Island, Rect)> {
                 p.x = (from - GAP - p.w).max(start.right() + GAP);
             }
         }
-        out.extend(placed.into_iter().map(|p| (p.kind, rect(p.x, y, p.w, bar::TOP_H))));
+        out.extend(placed.into_iter().map(|p| (p.kind, rect(p.x, y, p.w, high))));
         let mut x = from;
         for i in &right {
-            out.push((i.kind, rect(x, y, i.w, bar::TOP_H)));
+            out.push((i.kind, rect(x, y, i.w, high)));
             x += i.w + NEAR;
         }
         break;
@@ -166,7 +225,7 @@ pub fn popover(st: &State, ctx: Ctx, from: Rect, size: (f32, f32)) -> Rect {
     let low = low(st, ctx, from.cy());
     let inset = match st.cfg.bar.edge {
         Edge::Both if low => MARGIN + bar::DOCK_H + gap,
-        Edge::Both => BAND + 8.0,
+        Edge::Both => ctx.band + 8.0,
         _ => MARGIN + bar::PILL_H + gap,
     };
     let w = size.0.min((ctx.w - 2.0 * MARGIN).max(1.0));
@@ -179,7 +238,7 @@ pub fn popover(st: &State, ctx: Ctx, from: Rect, size: (f32, f32)) -> Rect {
 /// A panel of size `s` that floats next to `from`, away from the edge.
 pub fn above(st: &State, ctx: Ctx, from: Rect, s: (f32, f32), gap: f32) -> Rect {
     let x = (from.cx() - s.0 / 2.0).clamp(MARGIN, (ctx.w - s.0 - MARGIN).max(MARGIN));
-    let (dock, band) = if st.cfg.bar.split() { (bar::DOCK_H, BAND) } else { (bar::PILL_H, MARGIN + bar::PILL_H) };
+    let (dock, band) = if st.cfg.bar.split() { (bar::DOCK_H, ctx.band) } else { (bar::PILL_H, MARGIN + bar::PILL_H) };
     let bottom = ctx.h - MARGIN - dock;
     let y = if low(st, ctx, from.cy()) { from.y.min(bottom + 3.0) - gap - s.1 } else { from.bottom().max(band - 3.0) + gap };
     rect(x, y.clamp(MARGIN, (ctx.h - s.1 - MARGIN).max(MARGIN)), s.0, s.1)
@@ -189,7 +248,7 @@ pub fn at(st: &State, ctx: Ctx, x: f32, y: f32, s: (f32, f32)) -> Rect {
     let bottom = low(st, ctx, y);
     let strip = match st.cfg.bar.edge {
         Edge::Both if bottom => DOCK_STRIP,
-        Edge::Both => BAND,
+        Edge::Both => ctx.band,
         _ => STRIP,
     };
     if if bottom { y > ctx.h - strip } else { y < strip } {
@@ -203,7 +262,7 @@ pub fn toast(st: &State, ctx: Ctx, s: (f32, f32)) -> Rect {
     let y = match st.cfg.bar.edge {
         Edge::Bottom => MARGIN + 4.0,
         Edge::Top => STRIP + 4.0,
-        Edge::Both => BAND + 10.0,
+        Edge::Both => ctx.band + 10.0,
     };
     rect(((ctx.w - s.0) / 2.0).round(), y, s.0, s.1)
 }
@@ -217,7 +276,7 @@ mod tests {
     use smooth_compose::Gfx;
     fn screen(w: f32, h: f32) -> (Ctx, State) {
         let look = smooth_platform::util::SystemLook { dark: true, transparency: true, animations: true, h24: true, language: "en", accent: None };
-        (Ctx { apps: 0, monitor: 0, w, h }, State::new(Default::default(), look))
+        (Ctx { apps: 0, monitor: 0, w, h, notch: None, band: crate::layout::BAND, k: 1.0 }, State::new(Default::default(), look))
     }
     fn shared() -> Shared {
         Gfx::fonts().unwrap()
@@ -381,6 +440,87 @@ mod tests {
             }
             assert!(at(&st, ctx, 300.0, 5.0, (200.0, 300.0)).y >= BAND);
             assert!(at(&st, ctx, 300.0, 890.0, (200.0, 300.0)).bottom() <= dock.y);
+        }
+    }
+    #[test]
+    fn nothing_is_behind_the_camera() {
+        let sh = shared();
+        assert!(Notch::of(3840, 2160, 1.0).is_none() && Notch::of(1964, 3024, 1.0).is_none() && Notch::of(2732, 2048, 1.0).is_none());
+        for scale in [1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 2.5, 3.0] {
+            for size in [0.88, 1.0, 1.14, 1.3] {
+                for pill in [PillPlace::Left, PillPlace::Center] {
+                    let k: f32 = scale * size * SMALLER;
+                    let (mut ctx, mut st) = screen(3024.0 / k, 1964.0 / k);
+                    ctx.notch = Notch::of(3024, 1964, k);
+                    (ctx.band, ctx.k) = (band(&st.cfg.bar, true, k), k);
+                    st.cfg.bar.edge = Edge::Both;
+                    st.cfg.bar.order = Island::ALL.to_vec();
+                    st.cfg.bar.pill = pill;
+                    let all = islands(&st, &sh, &mut ctx, None);
+                    let at = |r: Rect| crate::surface::px(r, k);
+                    let of = |i| all.iter().find(|x| x.0 == i).map(|x| at(x.1));
+                    assert_eq!(of(Island::Band).unwrap().bottom(), 64.0, "at {k}");
+                    assert_eq!((ctx.band * k).round(), 64.0);
+                    let top: Vec<_> = all.iter().filter(|i| !matches!(i.0, Island::Apps | Island::Band)).map(|i| (i.0, at(i.1))).collect();
+                    for (i, r) in &top {
+                        let left = r.x >= 40.0 && r.right() <= 1303.0;
+                        assert!(left || r.x >= 1721.0 && r.right() <= 2984.0, "{i:?} {r:?} at {k}");
+                        assert_eq!(left, matches!(i, Island::Launcher | Island::Pill), "{i:?} at {k}");
+                        assert!((r.cy() - 32.0).abs() <= 1.0, "{i:?} {r:?} at {k}");
+                    }
+                    assert!(top.windows(2).all(|p| p[0].1.right() < p[1].1.x), "{top:?} at {k}");
+                    let p = of(Island::Pill).expect("there is room for it");
+                    match pill {
+                        PillPlace::Left => assert!(p.x - of(Island::Launcher).unwrap().right() < 16.0),
+                        PillPlace::Center => assert!((p.right() - 1303.0).abs() <= 1.0),
+                    }
+                    assert!(of(Island::Status).is_some());
+                    assert!(at(toast(&st, ctx, (300.0, 60.0))).y >= 64.0);
+                    for i in [Island::Pill, Island::Status] {
+                        let from = all.iter().find(|x| x.0 == i).unwrap().1;
+                        assert!(at(popover(&st, ctx, from, (400.0, 300.0))).y >= 64.0);
+                    }
+                }
+            }
+        }
+    }
+    #[test]
+    fn the_bar_is_as_high_as_wanted_and_what_is_on_it_in_the_middle() {
+        let sh = shared();
+        for k in [0.704f32, 0.8, 1.0, 1.3, 1.56, 2.08, 3.12] {
+            let (mut ctx, mut st) = screen(3840.0 / k, 2160.0 / k);
+            st.cfg.bar.edge = Edge::Both;
+            ctx.k = k;
+            assert_eq!(band(&st.cfg.bar, false, k), BAND, "as it always was");
+            for px in [0, 10, 24, 30, 45, 64, 100] {
+                st.cfg.bar.band = Some(px);
+                ctx.band = band(&st.cfg.bar, false, k);
+                let high = (ctx.band * k).round();
+                assert_eq!(high as u32, px.max(least(k)), "at {k}");
+                assert_eq!((band(&st.cfg.bar, true, k) * k).round(), 64.0, "that one is on its own");
+                let all = islands(&st, &sh, &mut ctx, None);
+                for (i, r) in all.iter().filter(|i| i.0 != Island::Apps) {
+                    let r = crate::surface::px(*r, k);
+                    assert!(r.bottom() <= high, "{i:?} {r:?} at {k}");
+                    if *i != Island::Band {
+                        assert!(r.y >= 0.0 && r.h >= (17.0 * k).floor() && (r.cy() - high / 2.0).abs() <= 1.0, "{i:?} {r:?} in {high} at {k}");
+                    }
+                }
+            }
+        }
+    }
+    #[test]
+    fn the_pill_can_stand_by_the_start_button() {
+        let sh = shared();
+        for w in [2560.0, 1080.0] {
+            let (mut ctx, mut st) = screen(w, 900.0);
+            st.cfg.bar.edge = Edge::Both;
+            let x = |v: &[(Island, Rect)], i| v.iter().find(|x| x.0 == i).unwrap().1;
+            let v = islands(&st, &sh, &mut ctx, None);
+            assert!((x(&v, Island::Pill).cx() - w / 2.0).abs() <= 1.0);
+            st.cfg.bar.pill = PillPlace::Left;
+            let v = islands(&st, &sh, &mut ctx, None);
+            assert_eq!(x(&v, Island::Pill).x, x(&v, Island::Launcher).right() + 4.0);
         }
     }
     #[test]

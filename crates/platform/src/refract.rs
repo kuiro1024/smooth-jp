@@ -15,8 +15,9 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 // The helper has the same names in Common/SmoothGlass.hpp.
 const READY: PCWSTR = w!("Smooth.Refraction.Ready");
-const VERSION: usize = 8;
+const VERSION: usize = 11;
 const RADIUS: PCWSTR = w!("Smooth.Refraction.Radius");
+const ZOOM: PCWSTR = w!("Smooth.Refraction.Zoom");
 const PIECES: PCWSTR = w!("Smooth.Refraction.Pieces");
 /// As many as the helper takes.
 const MOST: usize = 40;
@@ -92,7 +93,13 @@ fn mark(h: HWND) -> bool {
 /// Sixteenths of a pixel, and never 0: that would be no property at all. Above it, how much of the glass is missing, and
 /// whether white text lies on it and whether it is frosted.
 fn packed(radius: f32, seen: f32, on: Ground) -> usize {
-    ((radius.clamp(0.0, 1000.0) * 16.0).round() as usize + 1) | (((1.0 - seen.clamp(0.0, 1.0)) * 255.0).round() as usize) << 16 | (on.text as usize) << 24 | (on.frost as usize) << 25 | (on.lens as usize) << 26 | (on.deep as usize) << 27
+    ((radius.clamp(0.0, 1000.0) * 16.0).round() as usize + 1) | (((1.0 - seen.clamp(0.0, 1.0)) * 255.0).round() as usize) << 16 | (on.text as usize) << 24 | (on.frost as usize) << 25 | (on.lens as usize) << 26 | (on.deep as usize) << 27 | (on.screen as usize) << 28
+}
+
+/// Quarters of a pixel, and the size in 1/1024. Never 0, as the size is at least 1.
+fn magnified(around: (f32, f32), size: f32) -> usize {
+    let part = |v: f32, at: u32| (v.round().clamp(0.0, 65535.0) as usize) << at;
+    part(around.0 * 4.0, 0) | part(around.1 * 4.0, 16) | part(size.max(1.0) * 1024.0, 32)
 }
 
 /// What the glass has to be for what lies on it: `text`, white text, which needs what is bright behind held back;
@@ -105,6 +112,8 @@ pub struct Ground {
     pub lens: bool,
     /// A dock: with nothing written on it, its edge may bend what is behind much further.
     pub deep: bool,
+    /// Over a whole screen, which it magnifies (`Pane::magnify`).
+    pub screen: bool,
 }
 
 /// One of several pieces of glass in the same pane, in pixels from its corner.
@@ -140,7 +149,7 @@ fn names(n: usize) -> (PCWSTR, PCWSTR) {
     let name = |a: u16| PCWSTR(a as usize as *const u16);
     (name(all[n].0), name(all[n].1))
 }
-unsafe fn tell(h: isize, name: PCWSTR, v: usize) {
+fn tell(h: isize, name: PCWSTR, v: usize) {
     unsafe {
         let _ = SetPropW(hwnd(h), name, Some(HANDLE(v as _)));
     }
@@ -159,6 +168,15 @@ pub struct Pane {
 }
 impl Pane {
     pub fn new() -> Result<Pane> {
+        Self::made(Default::default())
+    }
+    /// One in front of everything that lets every click through. It has no picture of its own, which would be as large as it is.
+    pub fn over() -> Result<Pane> {
+        let pane = Self::made(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOREDIRECTIONBITMAP)?;
+        unsafe { SetLayeredWindowAttributes(hwnd(pane.window), COLORREF(0), 255, LWA_ALPHA)? };
+        Ok(pane)
+    }
+    fn made(more: WINDOW_EX_STYLE) -> Result<Pane> {
         static CLASSES: Once = Once::new();
         unsafe {
             let hi = GetModuleHandleW(None)?;
@@ -167,7 +185,7 @@ impl Pane {
                 let wc = WNDCLASSW { lpfnWndProc: Some(proc), hInstance: hi.into(), lpszClassName: CLASS, hbrBackground: HBRUSH(GetStockObject(BLACK_BRUSH).0), ..Default::default() };
                 RegisterClassW(&wc);
             });
-            let h = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST, CLASS, w!(""), WS_POPUP, 0, 0, 1, 1, None, None, Some(hi.into()), None)?;
+            let h = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_TOPMOST | more, CLASS, w!(""), WS_POPUP, 0, 0, 1, 1, None, None, Some(hi.into()), None)?;
             let pane = Pane { window: id(h), at: None, look: 0, pieces: vec![], fresh: false };
             let _ = SetPropW(h, w!("NonRudeHWND"), Some(HANDLE(1 as _)));
             let (on, square, none) = (BOOL(1), DWMWCP_DONOTROUND, DWMWA_COLOR_NONE);
@@ -232,6 +250,25 @@ impl Pane {
             }
         }
     }
+    /// Magnify the screen `at`, around a point from its corner that stays where it is.
+    pub fn magnify(&mut self, at: Place, around: (f32, f32), size: f32) {
+        tell(self.window, ZOOM, magnified(around, size));
+        tell(self.window, RADIUS, packed(0.0, 1.0, Ground { screen: true, ..Default::default() }));
+        // The compositor draws it anew only if the window changes. So it goes to and fro by a pixel, which nobody sees:
+        // it is wider than the screen, and the helper draws it nowhere else.
+        self.look ^= 1;
+        let by = (self.look & 1) as i32;
+        unsafe {
+            let _ = SetWindowPos(hwnd(self.window), Some(HWND_TOPMOST), at.0 - by, at.1, at.2 + 1, at.3, SWP_NOACTIVATE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW);
+        }
+        self.at = Some(at);
+    }
+    /// In front of everything again.
+    pub fn raise(&self) {
+        unsafe {
+            let _ = SetWindowPos(hwnd(self.window), Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOOWNERZORDER);
+        }
+    }
     pub fn hide(&mut self) {
         if self.at.take().is_some() {
             let _ = unsafe { ShowWindow(hwnd(self.window), SW_HIDE) };
@@ -273,6 +310,7 @@ mod tests {
         assert_eq!(packed(0.0, 1.0, Ground::default()), 1);
         assert_eq!(packed(0.0, 1.0, Ground { lens: true, ..Default::default() }), 1 << 26 | 1);
         assert_eq!(packed(0.0, 1.0, Ground { deep: true, ..Default::default() }), 1 << 27 | 1);
+        assert_eq!(packed(0.0, 0.0, Ground { screen: true, ..Default::default() }), 1 << 28 | 255 << 16 | 1);
         assert_eq!(packed(1000.0, 0.0, Ground { text: true, ..Default::default() }), 1 << 24 | 255 << 16 | 16001);
     }
     #[test]
@@ -290,6 +328,28 @@ mod tests {
         let p = |bend| Piece { middle: (100.0, 50.0), size: (80.0, 40.0), radius: 20.0, bend }.bounds();
         assert_eq!(p((1.0, 1.0, 0.0)), RECT { left: 58, top: 28, right: 142, bottom: 72 });
         assert_eq!(p((1.0, 1.0, -0.5)), RECT { left: 48, top: 8, right: 152, bottom: 92 });
+    }
+    #[test]
+    fn where_it_magnifies_fits_into_one_number() {
+        assert_eq!(magnified((0.0, 0.0), 1.0), 1024 << 32);
+        assert_eq!(magnified((10.5, 2159.75), 2.5), 2560 << 32 | 8639 << 16 | 42);
+        assert_eq!(magnified((-5.0, 1e9), 0.0), 1024 << 32 | 65535 << 16);
+    }
+    #[test]
+    fn a_pane_over_everything_is_no_obstacle() {
+        let mut p = Pane::over().unwrap();
+        p.magnify((-4000, -4000, 300, 60), (10.0, 10.0), 2.0);
+        let rect = |p: &Pane| {
+            let mut r = RECT::default();
+            unsafe { GetWindowRect(hwnd(p.window), &mut r).unwrap() };
+            r
+        };
+        let was = rect(&p);
+        p.magnify((-4000, -4000, 300, 60), (10.0, 10.0), 2.0);
+        assert_ne!(was, rect(&p), "or the compositor would not notice");
+        assert!([was, rect(&p)].iter().all(|r| r.left <= -4000 && r.right >= -3700), "all of the screen is covered either way");
+        let ex = WINDOW_EX_STYLE(unsafe { GetWindowLongW(hwnd(p.window), GWL_EXSTYLE) } as u32);
+        assert!(ex.contains(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_NOACTIVATE), "what has both lets clicks through to other programs");
     }
     #[test]
     fn a_pane_goes_where_it_is_told_and_takes_no_clicks() {

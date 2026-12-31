@@ -145,7 +145,9 @@ namespace OpenGlass::GlassRenderer
 		params.light = reinterpreter.GetIsLight();
 		params.explorerClearPane = params.explorer ? GlassKernel::ReadExplorerPane(paneSlot) : D2D1_VECTOR_4F{};
 		params.pillWave = shellSlot ? GlassKernel::ReadPillWave(paneSlot) : D2D1_VECTOR_4F{};
-		params.pillRadius = params.pill && shellSlot ? GlassKernel::ReadPillRadius(paneSlot, params.opacity, params.text, params.frost, params.lens, params.deep) : -1.f;
+		params.pillRadius = params.pill && shellSlot ? GlassKernel::ReadPillRadius(paneSlot, params.opacity, params.text, params.frost, params.lens, params.deep, params.screen, params.look) : -1.f;
+		params.screen &= params.pill && shellSlot;
+		params.zoom = 1.f;
 		params.pieceCount = params.pill && shellSlot ? GlassKernel::ReadPieces(paneSlot, params.pieces) : 0u;
 		params.linearWhite = colorSpaceIsScRGB ? std::max(sdrBoost, 0.01f) : 0.f;
 		if (colorSpaceIsScRGB)
@@ -826,6 +828,22 @@ HRESULT GlassRenderer::MyCDrawingContext_DrawGeometry(
 				g_renderFlag.set(RenderFlag_Backdrop, true);
 				if (g_params.pill)
 				{
+					// Smooth: while the screen is magnified, all of the glass is larger on the target, not only its window.
+					const float zoom = std::sqrt(std::abs(matrix->_11 * matrix->_22 - matrix->_12 * matrix->_21));
+					if (std::isfinite(zoom) && std::abs(zoom - 1.f) > 1e-3f && zoom > 0.05f && zoom < 64.f)
+					{
+						g_params.zoom = zoom;
+						if (g_params.pillRadius > 0.f) g_params.pillRadius *= zoom;
+						for (unsigned i = 0; i < g_params.pieceCount; ++i)
+						{
+							auto& piece = g_params.pieces[i];
+							piece.x *= zoom;
+							piece.y *= zoom;
+							piece.width *= zoom;
+							piece.height *= zoom;
+							piece.radius *= zoom;
+						}
+					}
 					// FillShapeWithBrush receives only the unoccluded part. Keep the
 					// original outline for the optics, including the transparent wave strip.
 					g_params.pillBounds = shapeWorldBounds;

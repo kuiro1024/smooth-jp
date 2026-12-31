@@ -21,6 +21,9 @@ namespace OpenGlass
 		bool frost{ false };	// Smooth: blurred until only the colours are left
 		bool lens{ false };	// Smooth: clear, and the edge mirrors what lies below
 		float deep{ 0.f };	// Smooth: a dock, whose edge bends that many times as far. 0 for ordinary glass
+		bool screen{ false };	// Smooth: a pane that magnifies its screen (SmoothGlass.hpp)
+		D2D1_VECTOR_3F look{ 0.f, 0.f, 1.f };	// Smooth: around which point of the screen, and how much
+		float zoom{ 1.f };	// Smooth: how much larger than on the desktop all of it is, while the screen is magnified
 		// Smooth: glass in pieces, all in one window
 		std::array<SmoothGlass::Piece, SmoothGlass::MostPieces> pieces{};
 		unsigned pieceCount{ 0 };

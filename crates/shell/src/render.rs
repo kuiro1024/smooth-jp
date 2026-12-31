@@ -65,7 +65,7 @@ pub fn run(args: &[String]) -> Result<()> {
         // The first pass finds out which pictures are needed.
         for _ in 0..2 {
             gfx.shared.cut();
-            let (w, h, px) = paint(&gfx, &st, &list, scale)?;
+            let (w, h, px) = paint(&gfx, &st, &list, scale, name.starts_with("notch"))?;
             let wanted: Vec<String> = st.wanted.borrow_mut().drain().collect();
             for k in wanted {
                 let i = crate::icons::load(&k, None).map(|p| Bitmap::new(p.w, p.h, p.bgra));
@@ -85,9 +85,17 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
     let island = |s: &str| Island::ALL.iter().copied().find(|i| format!("{i:?}").to_lowercase() == s);
     Some(vec![match name {
         "bar" => return Some(vec![]),
-        "split" | "split-idle" => {
+        "split" | "split-idle" | "split-thin" | "split-high" | "notch" | "notch-left" => {
+            st.cfg.bar.band = match name {
+                "split-thin" => Some(0),
+                "split-high" => Some(70),
+                _ => None,
+            };
             st.cfg.bar.edge = smooth_core::config::Edge::Both;
             st.code = None;
+            if name == "notch-left" {
+                st.cfg.bar.pill = smooth_core::config::PillPlace::Left;
+            }
             if name == "split-idle" {
                 st.track = None;
             }
@@ -223,6 +231,11 @@ fn pick(st: &mut State, name: &str) -> Option<Vec<What>> {
         "welcome1" => What::Welcome(1),
         "welcome2" => What::Welcome(2),
         _ => match name.split_once('-') {
+            Some(("settings", "split")) => {
+                st.cfg.bar.edge = smooth_core::config::Edge::Both;
+                st.cfg.bar.band = Some(44);
+                What::Settings(Page::Bar)
+            }
             Some(("settings", p)) => What::Settings(page(p)?),
             Some(("widget", i)) => What::Widget(island(i)?),
             Some(("pill", mode)) => {
@@ -329,7 +342,7 @@ fn layers(gfx: &Rc<Gfx>, demo: impl Fn() -> State, mut icons: std::collections::
             }
             _ => {}
         }
-        let mut ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
+        let mut ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0, notch: None, band: crate::layout::BAND, k: 1.0 };
         let whole = list.is_empty();
         let parts: Vec<(What, Rect)> = if whole {
             layout::islands(&st, sh, &mut ctx, None).into_iter().map(|(i, r)| (What::Island(i), r)).collect()
@@ -461,9 +474,13 @@ pub fn view(p: &mut Painter, st: &State, ctx: Ctx, w: &What, r: Rect) -> Out {
     });
     out
 }
-fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u32, Vec<u8>)> {
+fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32, notch: bool) -> Result<(u32, u32, Vec<u8>)> {
     let sh = &gfx.shared;
-    let mut ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0 };
+    let mut ctx = Ctx { apps: 10, monitor: 1, w: 1920.0, h: 1080.0, notch: None, band: crate::layout::BAND, k: 1.0 };
+    if notch {
+        ctx = Ctx { w: 3024.0 / scale, h: 1964.0 / scale, notch: layout::Notch::of(3024, 1964, scale), ..ctx };
+    }
+    (ctx.band, ctx.k) = (layout::band(&st.cfg.bar, notch, scale), scale);
     let (w, h) = match list.first() {
         None if st.cfg.bar.split() => (ctx.w, ctx.h),
         None => (1920.0, 130.0),
@@ -472,7 +489,7 @@ fn paint(gfx: &Rc<Gfx>, st: &State, list: &[What], scale: f32) -> Result<(u32, u
             (s.0 + 80.0, s.1 + 80.0)
         }
     };
-    let (pw, ph) = ((w * scale) as u32, (h * scale) as u32);
+    let (pw, ph) = ((w * scale).round() as u32, (h * scale).round() as u32);
     let px = gfx.offscreen(pw, ph, scale, |p| {
         match &st.wallpaper {
             Some(b) => p.image(b, p.area(), 0.0, 1.0),
