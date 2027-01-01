@@ -500,6 +500,21 @@ unsigned GlassKernel::PillSlot(const uDWM::CWindowData* data)
 	if (freeSlot) s_pillWindows[freeSlot].store(window);
 	return freeSlot ? (FirstPillSlot - 1u + freeSlot) : 0u;
 }
+HWND GlassKernel::PillWindow(unsigned slot) noexcept
+{
+	return slot < FirstPillSlot || slot >= FirstPillSlot + ARRAYSIZE(s_pillWindows) - 1u ? nullptr : s_pillWindows[slot - FirstPillSlot + 1u].load(std::memory_order_relaxed);
+}
+bool GlassKernel::AnyPillVisible() noexcept
+{
+	for (unsigned i = 1; i < ARRAYSIZE(s_pillWindows); ++i)
+	{
+		const HWND window = s_pillWindows[i].load(std::memory_order_relaxed);
+		// they are filled from the front, and only ever taken over
+		if (!window) break;
+		if (IsWindowVisible(window)) return true;
+	}
+	return false;
+}
 D2D1_VECTOR_4F GlassKernel::ReadPillWave(unsigned slot)
 {
 	if (slot < FirstPillSlot || slot >= FirstPillSlot + ARRAYSIZE(s_pillWindows) - 1u) return {};

@@ -920,9 +920,13 @@ impl Page {
         Ok(())
     }
 
-    pub fn levels(&self, v: &[f32; 5], time: Duration) {
+    /// At once, or within `time`.
+    pub fn levels(&self, v: &[f32; 5], time: Option<Duration>) {
         if let Some(w) = &self.wave {
-            let _ = w.2.set(v, time);
+            let _ = match time {
+                Some(t) => w.2.ease(v, t),
+                None => w.2.set(v),
+            };
         }
     }
     pub fn has_wave(&self) -> bool {

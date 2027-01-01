@@ -340,13 +340,16 @@ namespace OpenGlass::GlassIntegrity
 	// A small redraw over a pill (a hover on a taskbar button, the clock changing its minute) redraws
 	// only that rectangle. On those frames the glass coverage set can miss the pill, so the safety zone
 	// was skipped and the glass sampled the old composed frame.
-	// The entries do not expire: a pill can sit unchanged for minutes and then get a single small redraw.
-	// A stale entry only costs a wider redraw near it. The list is cleared with the device resources.
+	// A pill can sit unchanged for minutes and then get a single small redraw, so time does not tell when an entry is
+	// stale. Smooth: its window does. Without that, every place that ever had glass (all of the screen, once it was
+	// magnified) was copied and drawn wider for good, with each frame of whatever moved there.
+	// The list is cleared with the device resources.
 	struct RememberedPillGlass
 	{
 		D2D1_RECT_F deviceBounds;
 		// when it was last drawn, 0 for a free slot. Only used to pick the slot to reuse.
 		ULONGLONG tick;
+		HWND window;
 	};
 	constexpr size_t c_rememberedPillGlassCapacity{ 32 };
 	std::array<RememberedPillGlass, c_rememberedPillGlassCapacity> g_rememberedPillGlass{};
@@ -358,22 +361,42 @@ namespace OpenGlass::GlassIntegrity
 			return false;
 		}
 
-		for (const auto& entry : g_rememberedPillGlass)
+		for (auto& entry : g_rememberedPillGlass)
 		{
 			if (
 				entry.tick &&
 				RectF::DoesIntersectUnsafe(entry.deviceBounds, deviceRect)
 			)
 			{
-				return true;
+				if (!entry.window || IsWindowVisible(entry.window))
+				{
+					return true;
+				}
+				entry = {};
 			}
 		}
 
 		return false;
 	}
+
+	// Smooth: most of the time there is no glass at all. Then nothing needs to be drawn wider, and the compositor does
+	// what it does without us. Glass is still drawn for a moment after its window has gone, hence the delay.
+	constexpr ULONGLONG c_paneLinger{ 500 };
+	std::atomic<ULONGLONG> g_paneSeen{ 0 };
+	void LookForPanes() noexcept
+	{
+		if (GlassKernel::AnyPillVisible())
+		{
+			g_paneSeen.store(GetTickCount64(), std::memory_order_relaxed);
+		}
+	}
+	float GetExpansion()
+	{
+		return GetTickCount64() - g_paneSeen.load(std::memory_order_relaxed) < c_paneLinger ? GlassKernel::GetBlurExpansion() : 0.f;
+	}
 }
 
-void GlassIntegrity::RememberDrawnPillGlass(const D2D1_RECT_F& deviceBounds)
+void GlassIntegrity::RememberDrawnPillGlass(const D2D1_RECT_F& deviceBounds, HWND window)
 {
 	if (
 		wil::rect_is_empty(deviceBounds) ||
@@ -386,11 +409,14 @@ void GlassIntegrity::RememberDrawnPillGlass(const D2D1_RECT_F& deviceBounds)
 	// never 0, which marks a free slot
 	const auto now = std::max<ULONGLONG>(GetTickCount64(), 1);
 	RememberedPillGlass* slot{ nullptr };
+	RememberedPillGlass* own{ nullptr };
+	size_t places{ 0 };
 	for (auto& entry : g_rememberedPillGlass)
 	{
 		// the same pill drawn again only refreshes its time
 		if (
 			entry.tick &&
+			entry.window == window &&
 			entry.deviceBounds.left == deviceBounds.left &&
 			entry.deviceBounds.top == deviceBounds.top &&
 			entry.deviceBounds.right == deviceBounds.right &&
@@ -398,7 +424,17 @@ void GlassIntegrity::RememberDrawnPillGlass(const D2D1_RECT_F& deviceBounds)
 		)
 		{
 			slot = &entry;
+			own = nullptr;
 			break;
+		}
+		// Smooth: glass that moves leaves its old places behind. Two are kept, as it can be on two screens at once.
+		if (entry.tick && window && entry.window == window)
+		{
+			++places;
+			if (!own || entry.tick < own->tick)
+			{
+				own = &entry;
+			}
 		}
 		// otherwise take a free slot, or the one drawn longest ago
 		if (!slot || entry.tick < slot->tick)
@@ -407,7 +443,12 @@ void GlassIntegrity::RememberDrawnPillGlass(const D2D1_RECT_F& deviceBounds)
 		}
 	}
 
+	if (own && places >= 2)
+	{
+		slot = own;
+	}
 	slot->deviceBounds = deviceBounds;
+	slot->window = window;
 	slot->tick = now;
 }
 
@@ -597,7 +638,7 @@ namespace OpenGlass::GlassIntegrity
 	)
 	{
 		const auto collected = std::exchange(g_lastCollectedOcclusionRectangle, {});
-		if (!GlassKernel::GetBlurExpansion())
+		if (!GetExpansion())
 		{
 			return false;
 		}
@@ -637,7 +678,7 @@ namespace OpenGlass::GlassIntegrity
 void GlassIntegrity::ShrinkOccludersAboveGlass(dwmcore::COcclusionContext* occlusionContext)
 {
 	const auto frameId = dwmcore::g_versionInfo.build < os::build_w10_2004 ? dwmcore::GetCurrentFrameId() : occlusionContext->GetFrameId();
-	const auto expansion = GlassKernel::GetBlurExpansion();
+	const auto expansion = GetExpansion();
 
 	if (!expansion)
 	{
@@ -870,7 +911,7 @@ bool GlassIntegrity::MyCOcclusionContext_NodeIntersectsOcclusionRegion(
 		occlusionInfo,
 		area
 	);
-	if (intersects && area)
+	if (intersects && area && GetExpansion())
 	{
 		// COcclusionContext::Compute caps PreSubgraph's small-node cutoff at 75,000 px².
 		// Preserve the original intersection result and all bounds-stack side effects while
@@ -892,6 +933,7 @@ HRESULT GlassIntegrity::MyCOcclusionContext_Compute_Pre_W10_2004(
 )
 {
 	CheckEmergencyRecoveryHotkey();
+	LookForPanes();
 
 	HRESULT hr{ S_OK };
 	if (!g_COcclusionContext_DrawGeometry_Org)
@@ -905,7 +947,7 @@ HRESULT GlassIntegrity::MyCOcclusionContext_Compute_Pre_W10_2004(
 	{
 		glassCoverageSet->Clear();
 	}
-	const auto expansion = GlassKernel::GetBlurExpansion();
+	const auto expansion = GetExpansion();
 	if (
 		expansion &&
 		count
@@ -962,6 +1004,7 @@ HRESULT GlassIntegrity::MyCOcclusionContext_Compute(
 )
 {
 	CheckEmergencyRecoveryHotkey();
+	LookForPanes();
 
 	HRESULT hr{ S_OK };
 	if (!g_COcclusionContext_DrawGeometry_Org)
@@ -975,7 +1018,7 @@ HRESULT GlassIntegrity::MyCOcclusionContext_Compute(
 	{
 		glassCoverageSet->Clear();
 	}
-	const auto expansion = GlassKernel::GetBlurExpansion();
+	const auto expansion = GetExpansion();
 	if (
 		expansion &&
 		rectangles.length
@@ -1049,7 +1092,7 @@ HRESULT GlassIntegrity::MyCOcclusionContext_DrawGeometry(
 
 	const auto solidColorBrush = static_cast<dwmcore::CSolidColorLegacyMilBrush*>(brush);
 	auto color = solidColorBrush->GetRealizedColor();
-	const auto expansion = GlassKernel::GetBlurExpansion();
+	const auto expansion = GetExpansion();
 	const auto reinterpreter = GlassKernel::AlphaChannelReinterpreter(color.a);
 	const auto valid = reinterpreter.GetIsValid();
 	const auto active = reinterpreter.GetIsActive();
@@ -1170,7 +1213,7 @@ bool GlassIntegrity::MyCArrayBasedCoverageSet_IsCovered(
 	Callback&& invokeOriginal
 )
 {
-	const auto expansion = GlassKernel::GetBlurExpansion();
+	const auto expansion = GetExpansion();
 	if (!expansion || !g_calculationContext.IsActive())
 	{
 		return invokeOriginal(coverage, depth);
@@ -1308,7 +1351,7 @@ bool GlassIntegrity::MyCOcclusionContext_IsOccluded(
 		ignoreDeviceTransform
 	);
 
-	const auto expansion = GlassKernel::GetBlurExpansion();
+	const auto expansion = GetExpansion();
 	if (!expansion || !g_calculationContext.IsActive())
 	{
 		return occluded;
@@ -1412,7 +1455,7 @@ bool GlassIntegrity::MyCOcclusionContext_PageInPixelsRectToDeviceRect(
 	{
 		g_calculationContext.dirtyRect = const_cast<D2D1_RECT_F*>(&src);
 		if (
-			const auto expansion = GlassKernel::GetBlurExpansion();
+			const auto expansion = GetExpansion();
 			expansion &&
 			!Util::VersionBefore<os::build_w11_24h2, os::revision_24h2_page_in_pixels_helper_reemitted>(
 				dwmcore::g_versionInfo.build,
@@ -1712,7 +1755,7 @@ HRESULT GlassIntegrity::MyCDrawingContext_DrawVisualTree(
 			break;
 		}
 
-		const auto expansion = GlassKernel::GetBlurExpansion();
+		const auto expansion = GetExpansion();
 		if (!expansion)
 		{
 			break;

@@ -849,7 +849,8 @@ HRESULT GlassRenderer::MyCDrawingContext_DrawGeometry(
 					g_params.pillBounds = shapeWorldBounds;
 					GlassIntegrity::RememberDrawnPillGlass(
 						// Smooth: on the target already. Turning it once more would lose it on every screen but the first.
-						shapeWorldBounds
+						shapeWorldBounds,
+						GlassKernel::PillWindow(reinterpreter.PaneSlot())
 					);
 				}
 			}

@@ -624,7 +624,7 @@ impl App {
                 self.st.levels = [0.0; os::audio::BANDS];
                 let time = if self.motion.reduced { Duration::from_millis(1) } else { Duration::from_millis(250) };
                 for s in &self.screens {
-                    s.levels(&[0.0; 5], time);
+                    s.levels(&[0.0; 5], Some(time));
                 }
             }
         }
@@ -973,7 +973,7 @@ impl App {
                 st.levels = v;
                 let flat = v == [0.0; os::audio::BANDS];
                 for s in self.screens.iter().filter(|s| flat || s.has_wave()) {
-                    s.levels(&v, Duration::from_millis(60));
+                    s.levels(&v, None);
                 }
             }
             Msg::Sound(s) => {

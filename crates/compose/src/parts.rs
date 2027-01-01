@@ -127,6 +127,7 @@ pub struct Wave {
     pub visual: ShapeVisual,
     props: CompositionPropertySet,
     shapes: Vec<CompositionSpriteShape>,
+    shown: Cell<[f32; 5]>,
 }
 const BAR: [&HSTRING; 5] = [h!("a"), h!("b"), h!("c"), h!("d"), h!("e")];
 
@@ -155,7 +156,7 @@ impl Wave {
             visual.Shapes()?.Append(&s)?;
             shapes.push(s);
         }
-        let w = Wave { visual, props, shapes };
+        let w = Wave { visual, props, shapes, shown: Cell::default() };
         w.color(gfx, col)?;
         Ok(w)
     }
@@ -163,8 +164,21 @@ impl Wave {
         let b = gfx.compositor.CreateColorBrushWithColor(ui_color(col))?;
         self.shapes.iter().try_for_each(|s| s.SetFillBrush(&b))
     }
-    /// Loudness of each bar, 0–1; it is reached in `time`.
-    pub fn set(&self, levels: &[f32; 5], time: Duration) -> Result<()> {
+    /// Loudness of each bar, 0–1, from now on. Nothing glides there: that would have the compositor draw every frame the
+    /// screen can show, for as long as there is music.
+    pub fn set(&self, levels: &[f32; 5]) -> Result<()> {
+        let levels = levels.map(|v| v.clamp(0.0, 1.0));
+        let Some(new) = worth_drawing(self.shown.get(), levels) else { return Ok(()) };
+        self.shown.set(new);
+        for (n, v) in BAR.iter().zip(new) {
+            self.props.StopAnimation(n)?;
+            self.props.InsertScalar(n, v)?;
+        }
+        Ok(())
+    }
+    /// The same, reached in `time`.
+    pub fn ease(&self, levels: &[f32; 5], time: Duration) -> Result<()> {
+        self.shown.set(*levels);
         let c = self.props.Compositor()?;
         for (n, v) in BAR.iter().zip(levels) {
             let a = c.CreateScalarKeyFrameAnimation()?;
@@ -176,12 +190,20 @@ impl Wave {
     }
 }
 
+/// What to show next, if it can be told from what is there. Flat is flat, however close it was.
+fn worth_drawing(shown: [f32; 5], new: [f32; 5]) -> Option<[f32; 5]> {
+    let seen = shown.iter().zip(new).any(|(a, b)| (a - b).abs() >= 0.04);
+    (seen || new == [0.0; 5] && shown != new).then_some(new)
+}
+
 /// A line of text too long for its place, passing by with soft edges.
 pub struct Marquee {
     pub visual: SpriteVisual,
     _text: Layer,
     _mask: Layer,
 }
+/// How often a long line passes by.
+const PASSES: i32 = 2;
 impl Marquee {
     pub fn new(gfx: &Rc<Gfx>, r: Rect, scale: f32, text: &str, style: TextStyle) -> Result<Marquee> {
         let c = &gfx.compositor;
@@ -215,7 +237,10 @@ impl Marquee {
         a.InsertKeyFrame(rest / (rest + go), 0.0)?;
         a.InsertKeyFrameWithEasingFunction(1.0, -(one * scale).round(), &linear)?;
         a.SetDuration(span(Duration::from_secs_f32(rest + go)))?;
-        a.SetIterationBehavior(AnimationIterationBehavior::Forever)?;
+        // Then it stays, back at its start. It used to go on for as long as it was there, paused or not, and the compositor
+        // drew every frame the screen can show for it.
+        a.SetIterationBehavior(AnimationIterationBehavior::Count)?;
+        a.SetIterationCount(PASSES)?;
         line.brush().StartAnimation(h!("Offset.X"), &a)?;
         Ok(Marquee { visual, _text: line, _mask: mask })
     }
@@ -278,3 +303,15 @@ impl Caret {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn only_what_can_be_seen_is_drawn() {
+        let at = [0.5, 0.2, 0.0, 0.0, 1.0];
+        assert_eq!(worth_drawing(at, [0.51, 0.18, 0.02, 0.0, 1.0]), None);
+        assert_eq!(worth_drawing(at, [0.5, 0.2, 0.3, 0.0, 1.0]), Some([0.5, 0.2, 0.3, 0.0, 1.0]));
+        assert_eq!(worth_drawing([0.02, 0.0, 0.0, 0.0, 0.0], [0.0; 5]), Some([0.0; 5]), "music that stops leaves nothing behind");
+        assert_eq!(worth_drawing([0.0; 5], [0.0; 5]), None);
+    }
+}

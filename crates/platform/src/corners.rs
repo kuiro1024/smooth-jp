@@ -38,8 +38,12 @@ const GLIDE: Duration = Duration::from_millis(260);
 const SETTLE: Duration = Duration::from_millis(40);
 /// The colours that go with the focus are there by then.
 const FOCUS: Duration = Duration::from_millis(120);
-/// Not more often than that, while something is in front.
+/// Not more often than that, while something is in front, and less and less often: reading the screen holds up
+/// everything that draws on it.
 const COVERED: Duration = Duration::from_millis(500);
+fn covered(looks: u32) -> Duration {
+    COVERED * (1 << looks.min(6))
+}
 /// Just before it arrives. Earlier its corners would wait there for it.
 const UNDERWAY: Duration = Duration::from_millis(210);
 /// While a window glides to its place it is drawn in front of everything next to it. For that long its corners
@@ -251,6 +255,8 @@ struct Round {
     line: Option<Line>,
     /// Its line may have another colour than before: when to look at it.
     look: Option<Instant>,
+    /// How often that was in vain.
+    looks: u32,
     front: bool,
     corners: [HWND; 4],
 }
@@ -281,7 +287,7 @@ impl Round {
                 }
             }
         }
-        Some(Round { window, rect, size, shown: false, ready: Instant::now() + UNDERWAY, over: None, tries: 0, line: None, look: None, front: false, corners })
+        Some(Round { window, rect, size, shown: false, ready: Instant::now() + UNDERWAY, over: None, tries: 0, line: None, look: None, looks: 0, front: false, corners })
     }
     fn hide(&mut self) {
         if std::mem::take(&mut self.shown) {
@@ -588,7 +594,7 @@ impl Corners {
                 if !r.shown {
                     r.line = self.line;
                 }
-                r.look = Some(now + if fresh { GLIDE } else { FOCUS });
+                (r.look, r.looks) = (Some(now + if fresh { GLIDE } else { FOCUS }), 0);
             }
             r.front = front;
             // Windows may be offering others for the rest of the screen, and has the focus then.
@@ -604,7 +610,8 @@ impl Corners {
                     self.line = line.or(self.line);
                 } else {
                     // Something covers it. That changes with the order of the windows, which brings us back here.
-                    r.look = Some(now + COVERED);
+                    r.look = Some(now + covered(r.looks));
+                    r.looks += 1;
                 }
             }
             if fresh {
@@ -638,6 +645,14 @@ impl Corners {
 thread_local! {
     static CORNERS: RefCell<Corners> = RefCell::default();
     static ASKED: Cell<bool> = const { Cell::new(false) };
+    static FOLLOWED: RefCell<Vec<(u32, HWINEVENTHOOK)>> = const { RefCell::new(vec![]) };
+}
+/// The threads of the windows whose place matters: the one in front, which may fill the screen next, and all that do.
+fn threads(of: impl Iterator<Item = isize>) -> Vec<u32> {
+    let mut all: Vec<u32> = of.map(|h| unsafe { GetWindowThreadProcessId(hwnd(h), None) }).filter(|t| *t != 0).collect();
+    all.sort_unstable();
+    all.dedup();
+    all
 }
 
 fn run() {
@@ -670,20 +685,44 @@ fn run() {
             (EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND),
             (EVENT_SYSTEM_MOVESIZEEND, EVENT_SYSTEM_MOVESIZEEND),
             (EVENT_OBJECT_DESTROY, EVENT_OBJECT_REORDER),
-            (EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE),
             (EVENT_OBJECT_CLOAKED, EVENT_OBJECT_UNCLOAKED),
         ] {
             SetWinEventHook(a, b, None, Some(hook), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
         }
+        // Places are reported for everything that moves, the pointer included, so listen to those threads only.
+        let follow = |want: Vec<u32>| {
+            FOLLOWED.with_borrow_mut(|all| {
+                all.retain(|(t, h)| {
+                    let keep = want.contains(t);
+                    if !keep {
+                        let _ = UnhookWinEvent(*h);
+                    }
+                    keep
+                });
+                for t in want {
+                    if !all.iter().any(|a| a.0 == t) {
+                        let e = EVENT_OBJECT_LOCATIONCHANGE;
+                        let h = SetWinEventHook(e, e, None, Some(hook), 0, t, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+                        if !h.is_invalid() {
+                            all.push((t, h));
+                        }
+                    }
+                }
+            })
+        };
         let mut timer = 0;
         let mut look = |load: bool| {
             ASKED.set(false);
+            // First, so that nothing is missed in between.
+            let front = wins::foreground();
+            follow(CORNERS.with_borrow(|c| threads(c.list.iter().map(|r| r.window).chain(c.told.iter().map(|t| t.0)).chain(c.under.iter().map(|u| u.0)).chain([front]))));
             let next = CORNERS.with_borrow_mut(|c| {
                 if load {
                     c.load();
                 }
                 c.sync()
             });
+            follow(CORNERS.with_borrow(|c| threads(c.list.iter().map(|r| r.window).chain(c.told.iter().map(|t| t.0)).chain(c.under.iter().map(|u| u.0)).chain([front]))));
             if timer != 0 {
                 let _ = KillTimer(None, timer);
                 timer = 0;
@@ -708,6 +747,20 @@ fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_covered_line_is_looked_at_less_and_less() {
+        assert_eq!((covered(0), covered(1)), (COVERED, COVERED * 2));
+        assert_eq!((covered(6), covered(u32::MAX)), (Duration::from_secs(32), Duration::from_secs(32)));
+    }
+    #[test]
+    fn each_thread_is_followed_once() {
+        unsafe {
+            let w = || CreateWindowExW(WINDOW_EX_STYLE(0), w!("STATIC"), None, WS_POPUP, 0, 0, 1, 1, None, None, None, None).unwrap();
+            let (a, b) = (w(), w());
+            assert_eq!(threads([id(a), id(b), 0].into_iter()), [GetCurrentThreadId()]);
+            let _ = (DestroyWindow(a), DestroyWindow(b));
+        }
+    }
     #[test]
     fn a_corner_is_covered_outside_the_round_part_only() {
         for r in [10, 15, 20] {

@@ -127,7 +127,7 @@ fn carry(ready: std::sync::mpsc::Sender<()>) {
                 continue;
             }
             LARGER.store(true, Relaxed);
-            if GLASS.load(Relaxed) && refract::ready() {
+            if GLASS.load(Relaxed) && refract::ready() && see_through() {
                 by_glass();
             } else {
                 begun = begun || MagInitialize().as_bool();
@@ -192,6 +192,7 @@ struct Screen {
 fn by_glass() {
     let mut screens: Vec<Screen> = vec![];
     let mut last = Instant::now();
+    let (mut clear, mut checked) = (true, Instant::now());
     while pump() {
         let (by, back) = (TURNED.swap(0, Relaxed), BACK.swap(false, Relaxed));
         let Some(p) = pointer() else { return };
@@ -206,7 +207,14 @@ fn by_glass() {
                 s.want = if back { 1.0 } else { turned(s.want, by) };
             }
         }
+        if checked.elapsed() > Duration::from_millis(500) {
+            (clear, checked) = (see_through(), Instant::now());
+        }
         let on = ON.load(Relaxed) && refract::ready();
+        if !clear {
+            // Gone at once: nothing larger can be seen in it any more.
+            return;
+        }
         let dt = last.elapsed().as_secs_f32().min(0.05);
         last = Instant::now();
         screens.retain_mut(|s| {
@@ -272,6 +280,15 @@ fn by_windows() {
         }
         refract::frame();
     }
+}
+
+/// Without transparency in Windows, and while it saves energy, the helper draws no glass. A pane over the whole screen
+/// would then only be in the way.
+fn see_through() -> bool {
+    use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+    let mut s = SYSTEM_POWER_STATUS::default();
+    let saving = unsafe { GetSystemPowerStatus(&mut s) }.is_ok() && s.SystemStatusFlag == 1;
+    !saving && crate::util::system_look().transparency
 }
 
 /// Win went down or up.

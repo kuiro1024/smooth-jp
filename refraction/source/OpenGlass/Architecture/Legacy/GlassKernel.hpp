@@ -148,6 +148,9 @@ namespace OpenGlass::GlassKernel
 	// Slots from here to 254 are for windows that ask for glass by themselves. Smooth has one for each button of a panel.
 	inline constexpr unsigned FirstPillSlot = 128u;
 	unsigned PillSlot(const uDWM::CWindowData* data);
+	// Smooth: the window behind a slot, and whether any pane can be seen at all.
+	HWND PillWindow(unsigned slot) noexcept;
+	bool AnyPillVisible() noexcept;
 	// True when Fluid Glass is on and Windows draws the window without rounded corners.
 	bool HasSquareCorners(uDWM::CTopLevelWindow* window);
 	D2D1_VECTOR_4F ReadExplorerPane(unsigned slot);

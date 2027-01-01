@@ -892,7 +892,7 @@ impl Overlay {
         let _ = self.lens.follow((x - r.x) * self.scale, (r.w * self.scale).round(), motion.track());
     }
 
-    pub fn levels(&self, v: &[f32; 5], time: Duration) {
+    pub fn levels(&self, v: &[f32; 5], time: Option<Duration>) {
         for (_, s) in &self.bar {
             s.page.levels(v, time);
         }
